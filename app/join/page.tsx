@@ -10,7 +10,11 @@ function JoinForm() {
   const [name, setN] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const linkPin = (params.get("pin") || "").replace(/\D/g, "").slice(0, 6);
   useEffect(() => setN(getName()), []);
+  useEffect(() => {
+    if (linkPin) setPin(linkPin);
+  }, [linkPin]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,6 +40,7 @@ function JoinForm() {
   return (
     <form className="card stack" style={{ maxWidth: 420, margin: "40px auto" }} onSubmit={submit}>
       <h2 className="center">Join a game</h2>
+      {linkPin && <p className="center muted" style={{ marginTop: -6 }}>You’ve been invited to game {linkPin}. Just enter your name.</p>}
       <label htmlFor="pin">Game PIN</label>
       <input
         id="pin"
@@ -47,7 +52,7 @@ function JoinForm() {
         placeholder="000000"
       />
       <label htmlFor="nm">Your name</label>
-      <input id="nm" maxLength={20} value={name} onChange={(e) => setN(e.target.value)} placeholder="Nickname" />
+      <input id="nm" autoFocus={!!linkPin} maxLength={20} value={name} onChange={(e) => setN(e.target.value)} placeholder="Nickname" />
       {err && <div className="error">{err}</div>}
       <button className="btn pink big" disabled={busy || pin.length !== 6 || !name.trim()}>
         {busy ? "Joining…" : "Join"}

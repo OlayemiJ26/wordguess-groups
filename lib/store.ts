@@ -33,7 +33,19 @@ function redisStore(): Store {
       await r.expire(k, ttl);
     },
     hget: async (k, f) => ((await r.hget<string>(k, f)) ?? null),
-    hgetall: async (k) => ((await r.hgetall<Record<string, string>>(k)) ?? {}),
+    hgetall: async (k) => {
+      // With automaticDeserialization off, Upstash returns HGETALL as a flat [field, value, ...] array.
+      const raw = (await r.hgetall(k)) as unknown;
+      if (!raw) return {};
+      if (Array.isArray(raw)) {
+        const out: Record<string, string> = {};
+        for (let i = 0; i + 1 < raw.length; i += 2) out[String(raw[i])] = String(raw[i + 1]);
+        return out;
+      }
+      return Object.fromEntries(
+        Object.entries(raw as Record<string, unknown>).map(([f, v]) => [f, typeof v === "string" ? v : JSON.stringify(v)])
+      );
+    },
     lpush: async (k, v) => {
       await r.lpush(k, v);
       await r.ltrim(k, 0, 9999);
