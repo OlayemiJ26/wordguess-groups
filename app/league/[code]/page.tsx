@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import Link from "next/link";
-import { api } from "@/lib/client";
+import { api, getName, setName } from "@/lib/client";
 import { rememberLeague } from "@/lib/leagueDevice";
 import { formatTime, Tile, VOWEL_OPTIONS } from "@/lib/words";
 import { MiniGrid } from "@/components/Board";
@@ -517,99 +517,119 @@ function LeaguePlayer({ code, row, onClose }: { code: string; row: TRow; onClose
   );
 }
 
-/** Not signed in to this league on this device: join with your full name, or sign back in with name + PIN. */
+/** Not signed in to this league on this device: join with your full name (the main path), or sign back in with name + PIN. */
 function Gate({ s, onDone }: { s: LeagueState; onDone: (justJoined: boolean) => void }) {
+  const open = s.status === "open";
+  const [mode, setMode] = useState<"join" | "signin">(open ? "join" : "signin");
   const [fullName, setFullName] = useState("");
   const [who, setWho] = useState("");
   const [pin, setPin] = useState("");
   const [err, setErr] = useState("");
-  const [err2, setErr2] = useState("");
   const [busy, setBusy] = useState(false);
-  const open = s.status === "open";
 
-  const join = async (e: React.FormEvent) => {
+  useEffect(() => {
+    const n = getName();
+    if (n.trim().includes(" ")) setFullName(n);
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     setBusy(true);
     try {
-      await api(`/api/leagues/${s.code}`, { action: "join", fullName });
+      if (mode === "join") {
+        await api(`/api/leagues/${s.code}`, { action: "join", fullName });
+        setName(fullName);
+      } else {
+        await api(`/api/leagues/${s.code}`, { action: "signin", name: who, pin });
+      }
       rememberLeague(s.code, s.name);
-      onDone(true);
+      onDone(mode === "join");
     } catch (e) {
       setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
-  const signin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr2("");
-    setBusy(true);
-    try {
-      await api(`/api/leagues/${s.code}`, { action: "signin", name: who, pin });
-      rememberLeague(s.code, s.name);
-      onDone(false);
-    } catch (e) {
-      setErr2((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+
+  const meta = (
+    <div className="muted small center">
+      {s.schedule === "daily" ? "📅 One match a day" : "⚡ Play on the spot"} · {s.timeLimit / 60} min per match · organised by{" "}
+      {s.ownerName}
+    </div>
+  );
 
   return (
-    <div className="stack" style={{ maxWidth: 820, margin: "0 auto", gap: 18 }}>
+    <form className="card stack" style={{ maxWidth: 460, margin: "24px auto" }} onSubmit={submit}>
       <div className="center">
-        <h1 style={{ marginBottom: 4 }}>{s.name}</h1>
-        <div className="muted">
-          Organised by {s.ownerName} · {s.schedule === "daily" ? "📅 one match a day" : "⚡ on the spot"} · {s.playerCount} player
-          {s.playerCount === 1 ? "" : "s"} · {s.status === "open" ? "waiting to start" : s.status}
-        </div>
+        <div style={{ fontSize: 40 }}>⚔️</div>
+        <div className="muted small">You’re invited to</div>
+        <h1 style={{ margin: "2px 0 6px" }}>{s.name}</h1>
+        {meta}
       </div>
-      <div className={open && s.memberNames.length ? "grid2" : ""}>
-        {open && (
-          <form className="card stack" onSubmit={join}>
-            <h2>Join this league</h2>
-            <div>
-              <label htmlFor="jn">Your full name</label>
-              <input id="jn" required autoFocus value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="First and last name" autoComplete="name" />
-            </div>
-            {err && <div className="error">{err}</div>}
-            <button className="btn pink big" disabled={busy || !fullName.trim()}>
-              Join league
+
+      {mode === "join" ? (
+        <>
+          <div>
+            <label htmlFor="jn">Enter your full name to join</label>
+            <input
+              id="jn"
+              required
+              autoFocus
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="First and last name"
+              autoComplete="name"
+              enterKeyHint="go"
+              style={{ fontSize: 18 }}
+            />
+          </div>
+          {err && <div className="error">{err}</div>}
+          <button className="btn pink big" disabled={busy || fullName.trim().split(/\s+/).length < 2}>
+            {busy ? "Joining…" : "Join league ▶"}
+          </button>
+          <p className="muted small center" style={{ margin: 0 }}>
+            {s.playerCount} player{s.playerCount === 1 ? "" : "s"} in so far. You’ll get a 4-digit PIN to sign in on other devices.
+          </p>
+          {s.memberNames.length > 0 && (
+            <button type="button" className="linkbtn small center" onClick={() => { setMode("signin"); setErr(""); }}>
+              Already joined? Sign in with your PIN
             </button>
-            <p className="muted small" style={{ margin: 0 }}>
-              You’ll get a personal 4-digit PIN. Keep it so you can sign back in on another phone or computer.
-            </p>
-          </form>
-        )}
-        {s.memberNames.length > 0 && (
-          <form className="card stack" onSubmit={signin}>
-            <h2>{open ? "Already joined?" : "Sign in to play"}</h2>
-            <div>
-              <label htmlFor="who">Your name</label>
-              <select id="who" required value={who} onChange={(e) => setWho(e.target.value)}>
-                <option value="">Choose your name…</option>
-                {s.memberNames.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="pin">Your 4-digit PIN</label>
-              <input id="pin" className="pin" inputMode="numeric" maxLength={4} required value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="••••" />
-            </div>
-            {err2 && <div className="error">{err2}</div>}
-            <button className="btn big" disabled={busy || !who || pin.length !== 4}>
-              Sign in
+          )}
+        </>
+      ) : (
+        <>
+          {!open && <div className="banner small">This league has already started. Players sign in with their name and PIN.</div>}
+          <div>
+            <label htmlFor="who">Your name</label>
+            <select id="who" required value={who} onChange={(e) => setWho(e.target.value)}>
+              <option value="">Choose your name…</option>
+              {s.memberNames.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="pin">Your 4-digit PIN</label>
+            <input id="pin" className="pin" inputMode="numeric" maxLength={4} required value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="••••" />
+          </div>
+          {err && <div className="error">{err}</div>}
+          <button className="btn big" disabled={busy || !who || pin.length !== 4}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+          <p className="muted small center" style={{ margin: 0 }}>
+            Forgotten your PIN? Ask the organiser, {s.ownerName}. They can look it up.
+          </p>
+          {open && (
+            <button type="button" className="linkbtn small center" onClick={() => { setMode("join"); setErr(""); }}>
+              ← New here? Join with your name
             </button>
-            <p className="muted small" style={{ margin: 0 }}>Forgotten your PIN? Ask the organiser, {s.ownerName}. They can look it up.</p>
-          </form>
-        )}
-      </div>
-      {!open && <p className="center muted small">This league has started, so new players can’t join.</p>}
-    </div>
+          )}
+        </>
+      )}
+    </form>
   );
 }
 
