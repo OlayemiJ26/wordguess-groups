@@ -122,8 +122,9 @@ export default function HowTo() {
       <h2 id="league">⚔️ H2H league</h2>
       <ul>
         <li>
-          Needs an <Link href="/account">account</Link> (full name, email, phone and password) so your results are saved and you
-          can sign back in on any device.
+          No account needed. Join with your <b>full name</b> and you get a personal <b>4-digit PIN</b>. Your device remembers you. On
+          another device, open the league and pick your name and enter your PIN, or use your personal link (under 🔑 on the league
+          page). Lost your PIN? The organiser can look it up.
         </li>
         <li>
           An organiser creates the league and shares the code or link. At least <b>4 players</b>.
@@ -146,7 +147,7 @@ export default function HowTo() {
         </li>
         <li>
           <b>On the spot</b> leagues open every match straight away. <b>Daily</b> leagues open one matchday per day at midnight UK
-          time, so each player plays one match a day, and players get a reminder email each morning when they have a match waiting.
+          time, so each player plays one match a day.
         </li>
         <li>
           <b>Deadlines (daily leagues, optional):</b> the organiser chooses what happens to missed matches. With no deadline, a
@@ -163,15 +164,12 @@ export default function HowTo() {
 
       <h2 id="faq">FAQ</h2>
       <p>
-        <b>Do players need an account for group games?</b> No. Just the PIN or link and a name. Accounts are only for leagues.
+        <b>Do players need an account?</b> No. Group games just need the game PIN (or link) and a name. Leagues need your full name,
+        and you get a personal 4-digit PIN to sign back in on other devices.
       </p>
       <p>
         <b>What if I refresh or lose signal?</b> Rejoin with the same link on the same device and you’ll carry on where you left
         off. The clock keeps running.
-      </p>
-      <p>
-        <b>I forgot my password.</b> On the <Link href="/account">sign-in page</Link>, tap <b>Forgot password?</b> and we’ll email
-        you a reset link from noreply@cedarurbandev.com. The link works for 1 hour.
       </p>
       <p>
         <b>Can a letter appear twice?</b> Yes. If you guess a letter more times than it appears, the extra copies show grey.

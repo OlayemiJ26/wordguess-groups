@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { beginMatch, deadlineDate, guessMatch, loadLeague, matchState, mkey, sideView, unlocked } from "@/lib/league";
+import { beginMatch, requireMember, deadlineDate, guessMatch, loadLeague, matchState, mkey, sideView, unlocked } from "@/lib/league";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ code: string; fid: string }> };
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
   try {
-    const u = await requireUser();
     const { code, fid } = await ctx.params;
+    const me = await requireMember(code);
+    const u = { id: me.uid };
     const data = await loadLeague(code);
     if (!data) return NextResponse.json({ error: "League not found" }, { status: 404 });
     const { league: l, players, results } = data;
@@ -50,15 +50,16 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 
 export async function POST(req: NextRequest, ctx: Ctx) {
   try {
-    const u = await requireUser();
     const { code, fid } = await ctx.params;
+    const me = await requireMember(code);
+    const u = { id: me.uid };
     const b = await req.json();
     if (b.action === "begin") {
-      await beginMatch(code, fid, u);
+      await beginMatch(code, fid, u.id);
       return NextResponse.json({ ok: true });
     }
     if (b.action === "guess") {
-      const out = await guessMatch(code, fid, u, String(b.guess || ""));
+      const out = await guessMatch(code, fid, u.id, String(b.guess || ""));
       if (out.invalid) return NextResponse.json({ invalid: true, error: "Not in word list" }, { status: 422 });
       return NextResponse.json({ ok: true });
     }

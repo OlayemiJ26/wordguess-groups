@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { loadLeague, matchState, mkey, sideView } from "@/lib/league";
+import { loadLeague, matchState, mkey, requireMember, sideView } from "@/lib/league";
 
 export const dynamic = "force-dynamic";
 
 /** A player's league matches. Letters are shown only for matches both players have finished (or your own). */
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ code: string; uid: string }> }) {
   try {
-    const u = await requireUser();
     const { code, uid } = await ctx.params;
+    const me = await requireMember(code);
+    const u = { id: me.uid };
     const data = await loadLeague(code);
     if (!data) return NextResponse.json({ error: "League not found" }, { status: 404 });
     const { league: l, players, results } = data;

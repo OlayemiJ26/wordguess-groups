@@ -1,9 +1,9 @@
+import { cookies } from "next/headers";
+import { randomBytes } from "crypto";
 import { store } from "./store";
-import { getUser, saveUser, User } from "./auth";
 import { evaluate, isValidWord, pickWords, Tile } from "./words";
 import { Breakdown, scoreWord, ZERO } from "./scoring";
 import { MAX_ATTEMPTS, MAX_TIME_SEC } from "./game";
-import { appUrl, layout, sendEmail } from "./email";
 
 export const MIN_PLAYERS = 4;
 export const WIN = 3;
@@ -38,9 +38,13 @@ export interface League {
   deadlineDays: number | null;
   createdAt: number;
 }
-export interface LPlayer {
-  name: string;
+/** Everyone in a league: players, plus the organiser even if they aren't playing. */
+export interface Member {
+  name: string; // full name, unique within the league
   joinedAt: number;
+  playing: boolean;
+  pin: string; // 4-digit personal PIN, used to sign back in on another device
+  key: string; // secret for the personal sign-in link
 }
 export interface MatchResult {
   guesses: string[];
@@ -55,10 +59,13 @@ export interface MatchResult {
 }
 
 const leagueKey = (c: string) => `league:${c}`;
-const playersKey = (c: string) => `league:${c}:players`;
+const membersKey = (c: string) => `league:${c}:players`;
 const resultsKey = (c: string) => `league:${c}:results`;
+const sessionKey = (t: string) => `lsession:${t}`;
+const failKey = (c: string, uid: string) => `lfail:${c}:${uid}`;
 const mkey = (fid: string, uid: string) => `${fid}:${uid}`;
-const ACTIVE = "leagues:active"; // index of running leagues, used by the daily reminder job
+const cookieName = (c: string) => `wrl_${c}`;
+const YEAR = 60 * 60 * 24 * 365;
 
 export const londonDate = (t = Date.now()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(t));
@@ -87,10 +94,19 @@ export async function getLeague(code: string): Promise<League | null> {
 }
 const saveLeague = (l: League) => store.set(leagueKey(l.code), JSON.stringify(l));
 
-export async function getPlayers(code: string): Promise<Record<string, LPlayer>> {
-  const all = await store.hgetall(playersKey(code));
-  return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, JSON.parse(v) as LPlayer]));
+export async function getMembers(code: string): Promise<Record<string, Member>> {
+  const all = await store.hgetall(membersKey(code));
+  return Object.fromEntries(
+    Object.entries(all).map(([k, v]) => {
+      const m = JSON.parse(v) as Partial<Member>;
+      return [k, { name: m.name ?? "Player", joinedAt: m.joinedAt ?? 0, playing: m.playing ?? true, pin: m.pin ?? "", key: m.key ?? "" }];
+    })
+  );
 }
+/** Only the members taking part in matches. */
+export const playersOf = (members: Record<string, Member>) =>
+  Object.fromEntries(Object.entries(members).filter(([, m]) => m.playing));
+
 export async function getResults(code: string): Promise<Record<string, MatchResult>> {
   const all = await store.hgetall(resultsKey(code));
   return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, JSON.parse(v) as MatchResult]));
@@ -98,26 +114,118 @@ export async function getResults(code: string): Promise<Record<string, MatchResu
 const saveResult = (code: string, fid: string, uid: string, r: MatchResult) =>
   store.hset(resultsKey(code), mkey(fid, uid), JSON.stringify(r));
 
-async function addLeagueToUser(user: User, code: string) {
-  const fresh = (await getUser(user.id)) ?? user;
-  if (!fresh.leagues.includes(code)) {
-    fresh.leagues = [code, ...fresh.leagues].slice(0, 100);
-    await saveUser(fresh);
-  }
+// ---------- identity: full name + PIN, remembered on the device by a cookie ----------
+
+function cleanName(raw: string) {
+  const name = raw.trim().replace(/\s+/g, " ").slice(0, 50);
+  if (name.split(" ").length < 2) throw new Error("Please enter your full name (first and last name)");
+  return name;
 }
 
-export async function createLeague(
-  user: User,
-  opts: { name: string; schedule: Schedule; timeLimit: number; vowels: number | null; play: boolean; deadlineDays: number | null }
-) {
-  const name = opts.name.trim().slice(0, 40) || `${user.fullName.split(" ")[0]}'s league`;
+async function addMember(code: string, fullName: string, playing: boolean) {
+  const name = cleanName(fullName);
+  const members = await getMembers(code);
+  if (Object.values(members).some((m) => m.name.toLowerCase() === name.toLowerCase()))
+    throw new Error("Someone with that name is already in this league. If it’s you, sign back in with your PIN instead.");
+  const uid = randomBytes(8).toString("hex");
+  const member: Member = {
+    name,
+    joinedAt: Date.now(),
+    playing,
+    pin: String(Math.floor(1000 + Math.random() * 9000)),
+    key: randomBytes(16).toString("hex"),
+  };
+  await store.hset(membersKey(code), uid, JSON.stringify(member));
+  return { uid, member };
+}
+
+async function startSession(code: string, uid: string) {
+  const token = randomBytes(24).toString("hex");
+  await store.set(sessionKey(token), `${code}:${uid}`, YEAR);
+  (await cookies()).set(cookieName(code), token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: YEAR,
+  });
+}
+
+/** The member signed in to this league on this device, if any. */
+export async function currentMember(code: string) {
+  const c = code.toUpperCase();
+  const token = (await cookies()).get(cookieName(c))?.value;
+  if (!token) return null;
+  const v = await store.get(sessionKey(token));
+  if (!v || !v.startsWith(c + ":")) return null;
+  const uid = v.slice(c.length + 1);
+  const members = await getMembers(c);
+  return members[uid] ? { uid, ...members[uid] } : null;
+}
+
+export async function requireMember(code: string) {
+  const m = await currentMember(code);
+  if (!m) throw Object.assign(new Error("Sign in to this league first"), { status: 401 });
+  return m;
+}
+
+export async function signIn(code: string, name: string, pin: string) {
+  const l = await getLeague(code);
+  if (!l) throw new Error("No league found with that code");
+  const members = await getMembers(l.code);
+  const entry = Object.entries(members).find(([, m]) => m.name.toLowerCase() === name.trim().toLowerCase());
+  if (!entry) throw new Error("That name isn’t in this league");
+  const [uid, m] = entry;
+  const fails = Number((await store.get(failKey(l.code, uid))) || 0);
+  if (fails >= 5) throw new Error("Too many wrong PINs. Try again in 15 minutes, or ask the organiser for your PIN.");
+  if (m.pin !== pin.trim()) {
+    await store.set(failKey(l.code, uid), String(fails + 1), 15 * 60);
+    throw new Error("Wrong PIN");
+  }
+  await store.del(failKey(l.code, uid));
+  await startSession(l.code, uid);
+  return uid;
+}
+
+/** Personal sign-in link: /league/CODE/me/KEY */
+export async function signInWithKey(code: string, key: string) {
+  const l = await getLeague(code);
+  if (!l) throw new Error("No league found with that code");
+  const members = await getMembers(l.code);
+  const entry = Object.entries(members).find(([, m]) => m.key && m.key === key);
+  if (!entry) throw new Error("This sign-in link isn’t valid");
+  await startSession(l.code, entry[0]);
+  return entry[0];
+}
+
+export async function signOut(code: string) {
+  const jar = await cookies();
+  const c = code.toUpperCase();
+  const t = jar.get(cookieName(c))?.value;
+  if (t) await store.del(sessionKey(t));
+  jar.delete(cookieName(c));
+}
+
+// ---------- league lifecycle ----------
+
+export async function createLeague(opts: {
+  fullName: string;
+  name: string;
+  schedule: Schedule;
+  timeLimit: number;
+  vowels: number | null;
+  play: boolean;
+  deadlineDays: number | null;
+}) {
+  cleanName(opts.fullName);
+  const name = opts.name.trim().slice(0, 40) || `${opts.fullName.trim().split(" ")[0]}'s league`;
   const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   for (let i = 0; i < 20; i++) {
     const code = Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join("");
     const league: League = {
       code,
       name,
-      ownerId: user.id,
+      ownerId: "",
       schedule: opts.schedule === "daily" ? "daily" : "live",
       timeLimit: Math.min(MAX_TIME_SEC, Math.max(30, Math.floor(opts.timeLimit))),
       vowels: opts.vowels,
@@ -125,29 +233,29 @@ export async function createLeague(
       fixtures: [],
       matchdays: 0,
       startDate: null,
-      deadlineDays: opts.schedule === "daily" && opts.deadlineDays !== null ? Math.min(6, Math.max(0, Math.floor(opts.deadlineDays))) : null,
+      deadlineDays:
+        opts.schedule === "daily" && opts.deadlineDays !== null ? Math.min(6, Math.max(0, Math.floor(opts.deadlineDays))) : null,
       createdAt: Date.now(),
     };
-    if (await store.setNX(leagueKey(code), JSON.stringify(league), 60 * 60 * 24 * 365)) {
-      await saveLeague(league); // drop the expiry
-      if (opts.play) await store.hset(playersKey(code), user.id, JSON.stringify({ name: user.fullName, joinedAt: Date.now() }));
-      await addLeagueToUser(user, code);
-      return league;
-    }
+    if (!(await store.setNX(leagueKey(code), JSON.stringify(league), YEAR))) continue;
+    const { uid, member } = await addMember(code, opts.fullName, opts.play);
+    league.ownerId = uid;
+    await saveLeague(league); // also drops the setNX expiry
+    await startSession(code, uid);
+    return { league, uid, member };
   }
   throw new Error("Could not create a league code, try again");
 }
 
-export async function joinLeague(code: string, user: User) {
+export async function joinLeague(code: string, fullName: string) {
   const l = await getLeague(code);
   if (!l) throw new Error("No league found with that code");
-  const players = await getPlayers(l.code);
-  if (players[user.id]) return l;
-  if (l.status !== "open") throw new Error("This league has already started");
-  if (Object.keys(players).length >= 20) throw new Error("This league is full (20 players max)");
-  await store.hset(playersKey(l.code), user.id, JSON.stringify({ name: user.fullName, joinedAt: Date.now() }));
-  await addLeagueToUser(user, l.code);
-  return l;
+  if (l.status !== "open") throw new Error("This league has already started, so new players can’t join");
+  const members = await getMembers(l.code);
+  if (Object.values(members).filter((m) => m.playing).length >= 20) throw new Error("This league is full (20 players max)");
+  const { uid, member } = await addMember(l.code, fullName, true);
+  await startSession(l.code, uid);
+  return { uid, member };
 }
 
 /** Double round robin, circle method. Second half repeats the first with home and away swapped, like a football league. */
@@ -172,15 +280,19 @@ export function makeFixtures(playerIds: string[], words: () => string) {
   return { fixtures, matchdays: 2 * (n - 1) };
 }
 
-export async function startLeague(code: string, user: User) {
+async function ownerLeague(code: string, uid: string, what: string) {
   const l = await getLeague(code);
   if (!l) throw new Error("League not found");
-  if (l.ownerId !== user.id) throw new Error("Only the organiser can start the league");
+  if (l.ownerId !== uid) throw new Error(`Only the organiser can ${what}`);
+  return l;
+}
+
+export async function startLeague(code: string, uid: string) {
+  const l = await ownerLeague(code, uid, "start the league");
   if (l.status !== "open") throw new Error("The league has already started");
-  const players = Object.keys(await getPlayers(l.code));
+  const players = Object.keys(playersOf(await getMembers(l.code)));
   if (players.length < MIN_PLAYERS) throw new Error(`You need at least ${MIN_PLAYERS} players to start`);
-  const count = players.length * (players.length - 1);
-  const pool = pickWords(count, l.vowels);
+  const pool = pickWords(players.length * (players.length - 1), l.vowels);
   let i = 0;
   const { fixtures, matchdays } = makeFixtures(players, () => pool[i++]);
   l.fixtures = fixtures;
@@ -188,59 +300,24 @@ export async function startLeague(code: string, user: User) {
   l.status = "active";
   l.startDate = londonDate();
   await saveLeague(l);
-  await store.hset(ACTIVE, l.code, "1");
-  await emailLeagueStarted(l, players);
   return l;
 }
 
-async function emailLeagueStarted(l: League, playerIds: string[]) {
-  const url = `${appUrl()}/league/${l.code}`;
-  const users = (await Promise.all(playerIds.map((id) => getUser(id)))).filter(Boolean) as User[];
-  const rule =
-    l.schedule === "live"
-      ? "Every match is open now, so you can play them whenever you like."
-      : `One matchday opens each day at midnight (UK time).${
-          hasDeadline(l)
-            ? ` Each match must be played ${l.deadlineDays === 0 ? "on the day it opens" : `within ${(l.deadlineDays ?? 0) + 1} days of opening`}, or it counts as a loss.`
-            : " You can catch up on missed matches later."
-        }`;
-  await Promise.all(
-    users.map((u) => {
-      const n = l.fixtures.filter((f) => f.home === u.id || f.away === u.id).length;
-      return sendEmail(
-        u.email,
-        `${l.name} has started`,
-        layout({
-          heading: `${l.name} has kicked off ⚔️`,
-          lines: [
-            `Hi ${u.fullName.split(" ")[0]}, the league has started with ${playerIds.length} players. You have ${n} matches, home and away against everyone.`,
-            rule,
-            "Win 3 points, draw 1, lose 0. Your word score counts as goals for.",
-          ],
-          button: { label: "See your fixtures", url },
-        })
-      );
-    })
-  );
-}
-
-export async function endLeague(code: string, user: User) {
-  const l = await getLeague(code);
-  if (!l) throw new Error("League not found");
-  if (l.ownerId !== user.id) throw new Error("Only the organiser can end the league");
+export async function endLeague(code: string, uid: string) {
+  const l = await ownerLeague(code, uid, "end the league");
   l.status = "finished";
   await saveLeague(l);
-  await store.hdel(ACTIVE, l.code);
   return l;
 }
 
-export async function removePlayer(code: string, user: User, uid: string) {
-  const l = await getLeague(code);
-  if (!l) throw new Error("League not found");
-  if (l.ownerId !== user.id) throw new Error("Only the organiser can remove players");
-  if (l.status !== "open") throw new Error("Players can't be removed after the league starts");
-  await store.hdel(playersKey(l.code), uid);
+export async function removePlayer(code: string, uid: string, target: string) {
+  const l = await ownerLeague(code, uid, "remove players");
+  if (l.status !== "open") throw new Error("Players can’t be removed after the league starts");
+  if (target === l.ownerId) throw new Error("The organiser can’t be removed");
+  await store.hdel(membersKey(l.code), target);
 }
+
+// ---------- matches & table ----------
 
 export interface MatchState {
   homeDone: boolean;
@@ -266,24 +343,15 @@ export function matchState(f: Fixture, results: Record<string, MatchResult>): Ma
     else if (af) outcome = "home";
     else outcome = h!.points > a!.points ? "home" : h!.points < a!.points ? "away" : "draw";
   }
-  return {
-    homeDone: !!h?.done,
-    awayDone: !!a?.done,
-    complete,
-    homePts: h?.points ?? 0,
-    awayPts: a?.points ?? 0,
-    homeForfeit: hf,
-    awayForfeit: af,
-    outcome,
-  };
+  return { homeDone: !!h?.done, awayDone: !!a?.done, complete, homePts: h?.points ?? 0, awayPts: a?.points ?? 0, homeForfeit: hf, awayForfeit: af, outcome };
 }
 
 export async function loadLeague(code: string) {
   const l = await getLeague(code);
   if (!l) return null;
-  const [players, results] = await Promise.all([getPlayers(l.code), getResults(l.code)]);
-  // apply time limits
+  const [members, results] = await Promise.all([getMembers(l.code), getResults(l.code)]);
   const now = Date.now();
+  // time limits
   for (const [k, r] of Object.entries(results)) {
     if (!r.done && r.startedAt && now >= r.startedAt + l.timeLimit * 1000) {
       r.done = true;
@@ -306,9 +374,8 @@ export async function loadLeague(code: string) {
   if (l.status === "active" && l.fixtures.length && l.fixtures.every((f) => matchState(f, results).complete)) {
     l.status = "finished";
     await saveLeague(l);
-    await store.hdel(ACTIVE, l.code);
   }
-  return { league: l, players, results };
+  return { league: l, members, players: playersOf(members), results };
 }
 
 export interface TableRow {
@@ -330,12 +397,11 @@ export interface TableRow {
   form: ("W" | "D" | "L")[];
 }
 
-export function table(l: League, players: Record<string, LPlayer>, results: Record<string, MatchResult>): TableRow[] {
+export function table(l: League, players: Record<string, Member>, results: Record<string, MatchResult>): TableRow[] {
   const rows: Record<string, TableRow> = {};
   for (const [uid, p] of Object.entries(players))
     rows[uid] = { uid, name: p.name, P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, GD: 0, Pts: 0, solved: 0, solvePts: 0, speedPts: 0, attemptPts: 0, timeMs: 0, form: [] };
-  const ordered = [...l.fixtures].sort((a, b) => a.md - b.md);
-  for (const f of ordered) {
+  for (const f of [...l.fixtures].sort((a, b) => a.md - b.md)) {
     const s = matchState(f, results);
     if (!s.complete) continue;
     const sides: [string, number, number][] = [
@@ -346,8 +412,7 @@ export function table(l: League, players: Record<string, LPlayer>, results: Reco
       const row = rows[uid];
       if (!row) continue;
       const r = results[mkey(f.id, uid)];
-      const isHome = uid === f.home;
-      const won = s.outcome === (isHome ? "home" : "away");
+      const won = s.outcome === (uid === f.home ? "home" : "away");
       row.P++;
       row.GF += gf;
       row.GA += ga;
@@ -386,67 +451,24 @@ function fixtureFor(l: League, fid: string, uid: string) {
   return f;
 }
 
-/** Players with matches open and unplayed, for the daily reminder email. */
-export async function sendDailyReminders() {
-  const codes = Object.keys(await store.hgetall(ACTIVE));
-  const today = londonDate();
-  let sent = 0;
-  for (const code of codes) {
-    const data = await loadLeague(code);
-    if (!data || data.league.status !== "active") {
-      await store.hdel(ACTIVE, code);
-      continue;
-    }
-    const { league: l, players, results } = data;
-    if (l.schedule !== "daily") continue;
-    // only once per league per day, even if the job runs twice
-    if (!(await store.setNX(`reminded:${l.code}:${today}`, "1", 60 * 60 * 36))) continue;
-    for (const uid of Object.keys(players)) {
-      const open = l.fixtures
-        .filter((f) => (f.home === uid || f.away === uid) && unlocked(l, f) && !results[mkey(f.id, uid)])
-        .sort((a, b) => a.md - b.md);
-      if (!open.length) continue;
-      const u = await getUser(uid);
-      if (!u) continue;
-      const lines = open.slice(0, 6).map((f) => {
-        const opp = players[f.home === uid ? f.away : f.home]?.name ?? "opponent";
-        const dl = deadlineDate(l, f);
-        return `Matchday ${f.md} v ${opp}${dl === today ? " (last chance today!)" : dl ? ` (play by ${dl})` : ""}`;
-      });
-      await sendEmail(
-        u.email,
-        `${l.name}: ${open.length === 1 ? "you have a match to play" : `you have ${open.length} matches to play`}`,
-        layout({
-          heading: `Matchday ${Math.min(dayIndex(l) + 1, l.matchdays)} is open`,
-          lines: [`Hi ${u.fullName.split(" ")[0]}, here’s what’s waiting for you in ${l.name}:`, ...lines],
-          button: { label: "Play now", url: `${appUrl()}/league/${l.code}` },
-          footer: "You’re getting this because you’re playing in a daily WordRush league.",
-        })
-      );
-      sent++;
-    }
-  }
-  return { leagues: codes.length, sent };
-}
-
-export async function beginMatch(code: string, fid: string, user: User) {
+export async function beginMatch(code: string, fid: string, uid: string) {
   const data = await loadLeague(code);
   if (!data) throw new Error("League not found");
-  const f = fixtureFor(data.league, fid, user.id);
-  const existing = data.results[mkey(f.id, user.id)];
+  const f = fixtureFor(data.league, fid, uid);
+  const existing = data.results[mkey(f.id, uid)];
   if (existing?.forfeit) throw new Error("The deadline for this match has passed. It counts as a loss.");
   if (!existing) {
     const r: MatchResult = { guesses: [], splits: [], solved: false, done: false, timeMs: null, startedAt: Date.now(), breakdown: { ...ZERO }, points: 0 };
-    await saveResult(data.league.code, f.id, user.id, r);
+    await saveResult(data.league.code, f.id, uid, r);
   }
 }
 
-export async function guessMatch(code: string, fid: string, user: User, guessRaw: string) {
+export async function guessMatch(code: string, fid: string, uid: string, guessRaw: string) {
   const data = await loadLeague(code);
   if (!data) throw new Error("League not found");
   const l = data.league;
-  const f = fixtureFor(l, fid, user.id);
-  const r = data.results[mkey(f.id, user.id)];
+  const f = fixtureFor(l, fid, uid);
+  const r = data.results[mkey(f.id, uid)];
   if (!r) throw new Error("Start the match first");
   if (r.done) throw new Error("You've already played this match");
   const guess = guessRaw.toLowerCase().trim();
@@ -461,7 +483,7 @@ export async function guessMatch(code: string, fid: string, user: User, guessRaw
   } else if (r.guesses.length >= MAX_ATTEMPTS) r.done = true;
   r.breakdown = scoreWord(r.solved, r.guesses.length, r.timeMs, l.timeLimit * 1000);
   r.points = r.breakdown.total;
-  await saveResult(l.code, f.id, user.id, r);
+  await saveResult(l.code, f.id, uid, r);
   return { invalid: false as const };
 }
 

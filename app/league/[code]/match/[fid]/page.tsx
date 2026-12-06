@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/client";
-import { useAuth } from "@/lib/useAuth";
 import { formatTime, isValidWord, Tile } from "@/lib/words";
 import { Board, MiniGrid, useSettled } from "@/components/Board";
 import { Keyboard, letterStates } from "@/components/Keyboard";
@@ -46,7 +45,6 @@ type MatchData = {
 export default function MatchPage() {
   const { code, fid } = useParams<{ code: string; fid: string }>();
   const router = useRouter();
-  const { user } = useAuth();
   const [m, setM] = useState<MatchData | null>(null);
   const [err, setErr] = useState("");
   const [current, setCurrent] = useState("");
@@ -65,17 +63,16 @@ export default function MatchPage() {
       setM(d);
       setErr("");
     } catch (e) {
+      if ((e as { status?: number }).status === 401) router.replace(`/league/${code}`);
       setErr((e as Error).message);
     }
-  }, [code, fid]);
+  }, [code, fid, router]);
 
   useEffect(() => {
-    if (user === null) router.replace(`/account?next=/league/${code}/match/${fid}`);
-    if (!user) return;
     load();
     const t = setInterval(load, 4000);
     return () => clearInterval(t);
-  }, [user, load, router, code, fid]);
+  }, [load]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(t);

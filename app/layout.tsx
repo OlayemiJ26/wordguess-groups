@@ -1,7 +1,6 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
-import { NavUser } from "@/components/NavUser";
 
 export const metadata: Metadata = {
   title: "WordRush — five-letter word race",
@@ -27,7 +26,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Link href="/host">Host</Link>
             <Link href="/league">League</Link>
             <Link href="/how-to-play">How to play</Link>
-            <NavUser />
           </nav>
         </header>
         <main>{children}</main>

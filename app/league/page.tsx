@@ -3,15 +3,15 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/client";
-import { useAuth } from "@/lib/useAuth";
+import { deviceLeagues, DeviceLeague, rememberLeague } from "@/lib/leagueDevice";
+import { getName } from "@/lib/client";
 import { VOWEL_OPTIONS } from "@/lib/words";
 
-type MyLeague = { code: string; name: string; status: string; schedule: string; players: number; isOwner: boolean };
 
 export default function LeagueHub() {
   const router = useRouter();
-  const { user } = useAuth();
-  const [mine, setMine] = useState<MyLeague[] | null>(null);
+  const [mine, setMine] = useState<DeviceLeague[]>([]);
+  const [fullName, setFullName] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [schedule, setSchedule] = useState<"live" | "daily">("live");
@@ -23,10 +23,10 @@ export default function LeagueHub() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (user) api<{ leagues: MyLeague[] }>("/api/leagues").then((d) => setMine(d.leagues)).catch(() => setMine([]));
-  }, [user]);
-
-  if (user === undefined) return <p className="center muted">Loading…</p>;
+    setMine(deviceLeagues());
+    const n = getName();
+    if (n.includes(" ")) setFullName(n);
+  }, []);
 
   const intro = (
     <section className="hero" style={{ paddingBottom: 6 }}>
@@ -40,27 +40,14 @@ export default function LeagueHub() {
     </section>
   );
 
-  if (!user)
-    return (
-      <div className="stack">
-        {intro}
-        <div className="card center stack" style={{ maxWidth: 440, margin: "0 auto" }}>
-          <h3>Sign in to create or join a league</h3>
-          <p className="muted small">Leagues need an account (full name, email, phone) so results are saved between sessions.</p>
-          <Link className="btn" href="/account?next=/league">
-            Sign in or create account
-          </Link>
-        </div>
-      </div>
-    );
-
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     setBusy(true);
     try {
-      const { code } = await api<{ code: string }>("/api/leagues", { name, schedule, timeLimit: minutes * 60, vowels, play, deadlineDays: schedule === "daily" && deadline !== "none" ? Number(deadline) : null });
-      router.push(`/league/${code}`);
+      const { code, name: lname } = await api<{ code: string; name: string }>("/api/leagues", { fullName, name, schedule, timeLimit: minutes * 60, vowels, play, deadlineDays: schedule === "daily" && deadline !== "none" ? Number(deadline) : null });
+      rememberLeague(code, lname);
+      router.push(`/league/${code}?welcome=1`);
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);
@@ -73,6 +60,10 @@ export default function LeagueHub() {
       <div className="grid2">
         <form className="card stack" onSubmit={create}>
           <h2>Create a league</h2>
+          <div>
+            <label htmlFor="fn">Your full name</label>
+            <input id="fn" required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="First and last name" autoComplete="name" />
+          </div>
           <div>
             <label htmlFor="ln">League name</label>
             <input id="ln" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Office Word Cup" />
@@ -145,7 +136,7 @@ export default function LeagueHub() {
             {busy ? "Creating…" : "Create league"}
           </button>
           <p className="muted small" style={{ margin: 0 }}>
-            You need at least 4 players to start. You’ll get a code and link to share.
+            You need at least 4 players to start. You’ll get a league code to share, plus your own PIN to sign back in later.
           </p>
         </form>
 
@@ -164,21 +155,15 @@ export default function LeagueHub() {
             </button>
           </form>
           <div className="card">
-            <h3>My leagues</h3>
-            {mine === null ? (
-              <p className="muted">Loading…</p>
-            ) : mine.length === 0 ? (
-              <p className="muted">None yet.</p>
+            <h3>Your leagues on this device</h3>
+            {mine.length === 0 ? (
+              <p className="muted">None yet. Leagues you create or join appear here.</p>
             ) : (
               <div className="stack" style={{ gap: 6 }}>
                 {mine.map((l) => (
                   <Link key={l.code} href={`/league/${l.code}`} className="progress-row" style={{ textDecoration: "none", color: "inherit" }}>
-                    <span className="nm">
-                      {l.name} {l.isOwner && <span className="badge">organiser</span>}
-                    </span>
-                    <span className="badge">{l.schedule === "daily" ? "📅 daily" : "⚡ live"}</span>
-                    <span className="badge">{l.players} players</span>
-                    <span className={`badge ${l.status === "active" ? "win" : ""}`}>{l.status}</span>
+                    <span className="nm">{l.name}</span>
+                    <span className="badge">{l.code}</span>
                   </Link>
                 ))}
               </div>

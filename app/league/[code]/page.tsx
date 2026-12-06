@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import Link from "next/link";
 import { api } from "@/lib/client";
-import { useAuth } from "@/lib/useAuth";
+import { rememberLeague } from "@/lib/leagueDevice";
 import { formatTime, Tile, VOWEL_OPTIONS } from "@/lib/words";
 import { MiniGrid } from "@/components/Board";
 import { BreakdownLine, Modal } from "@/components/Modal";
@@ -63,14 +64,27 @@ type LeagueState = {
   today: string;
   matchdays: number;
   players: { uid: string; name: string }[];
+  me: null | { uid: string; name: string; pin: string; key: string; playing: boolean };
+  memberNames: string[];
+  playerCount: number;
+  pins: { uid: string; name: string; pin: string }[] | null;
   table: TRow[];
   fixtures: Fx[];
 };
 
-export default function LeaguePage() {
+export default function LeaguePageWrap() {
+  return (
+    <Suspense>
+      <LeaguePage />
+    </Suspense>
+  );
+}
+
+function LeaguePage() {
   const { code } = useParams<{ code: string }>();
-  const router = useRouter();
-  const { user } = useAuth();
+  const welcomeParam = useSearchParams().get("welcome") === "1";
+  const [showAccess, setShowAccess] = useState(false);
+  const [justJoined, setJustJoined] = useState(false);
   const [s, setS] = useState<LeagueState | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,12 +103,16 @@ export default function LeaguePage() {
   }, [code]);
 
   useEffect(() => {
-    if (user === null) router.replace(`/account?next=/league/${code}`);
-    if (!user) return;
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, [user, load, router, code]);
+  }, [load]);
+  useEffect(() => {
+    if (welcomeParam) setShowAccess(true);
+  }, [welcomeParam]);
+  useEffect(() => {
+    if (s?.me) rememberLeague(s.code, s.name);
+  }, [s?.me, s?.code, s?.name]);
 
   const act = async (action: string, extra: object = {}, confirmMsg?: string) => {
     if (confirmMsg && !confirm(confirmMsg)) return;
@@ -119,6 +137,19 @@ export default function LeaguePage() {
       </div>
     );
   if (!s) return <p className="center muted">Loading…</p>;
+  if (!s.me)
+    return (
+      <Gate
+        s={s}
+        onDone={(justJoined) => {
+          load();
+          if (justJoined) {
+            setJustJoined(true);
+            setShowAccess(true);
+          }
+        }}
+      />
+    );
 
   const link = typeof window !== "undefined" ? `${window.location.origin}/league/${s.code}` : "";
   const vowelLabel = VOWEL_OPTIONS.find((o) => o.value === s.vowels)?.label ?? "Any";
@@ -153,6 +184,9 @@ export default function LeaguePage() {
           >
             {copied ? "Copied ✓" : "Copy invite link"}
           </button>
+          <button className="btn ghost" onClick={() => setShowAccess(true)}>
+            🔑 {s.me.name.split(" ")[0]}
+          </button>
           {s.isOwner && s.status === "active" && (
             <button className="btn danger" disabled={busy} onClick={() => act("end", {}, "End the league now? The table will be final.")}>
               End league
@@ -178,17 +212,12 @@ export default function LeaguePage() {
               </span>
             ))}
           </div>
-          {!s.isPlayer && (
-            <button className="btn pink big" disabled={busy} onClick={() => act("join")}>
-              Join this league
-            </button>
-          )}
           {s.isOwner ? (
             <button className="btn green big" disabled={busy || s.players.length < s.minPlayers} onClick={() => act("start", {}, "Start the league? Nobody else can join after this.")}>
               Start league ▶
             </button>
           ) : (
-            s.isPlayer && <p className="muted">You’re in! The organiser will start the league once everyone has joined.</p>
+            s.isPlayer && <p className="muted">You’re in! The organiser will start the league once everyone has joined. Share the invite link to bring more players in.</p>
           )}
           <p className="muted small" style={{ margin: 0 }}>
             With {Math.max(s.players.length, s.minPlayers)} players there will be{" "}
@@ -390,6 +419,7 @@ export default function LeaguePage() {
         </>
       )}
 
+      {showAccess &&  <AccessModal s={s} welcome={welcomeParam || justJoined} onClose={() => setShowAccess(false)} onSignOut={load} />}
       {target && <LeaguePlayer code={s.code} row={target} onClose={() => setTarget(null)} />}
     </div>
   );
@@ -482,6 +512,182 @@ function LeaguePlayer({ code, row, onClose }: { code: string; row: TRow; onClose
             </div>
           );
         })}
+      </div>
+    </Modal>
+  );
+}
+
+/** Not signed in to this league on this device: join with your full name, or sign back in with name + PIN. */
+function Gate({ s, onDone }: { s: LeagueState; onDone: (justJoined: boolean) => void }) {
+  const [fullName, setFullName] = useState("");
+  const [who, setWho] = useState("");
+  const [pin, setPin] = useState("");
+  const [err, setErr] = useState("");
+  const [err2, setErr2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const open = s.status === "open";
+
+  const join = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    setBusy(true);
+    try {
+      await api(`/api/leagues/${s.code}`, { action: "join", fullName });
+      rememberLeague(s.code, s.name);
+      onDone(true);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const signin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr2("");
+    setBusy(true);
+    try {
+      await api(`/api/leagues/${s.code}`, { action: "signin", name: who, pin });
+      rememberLeague(s.code, s.name);
+      onDone(false);
+    } catch (e) {
+      setErr2((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack" style={{ maxWidth: 820, margin: "0 auto", gap: 18 }}>
+      <div className="center">
+        <h1 style={{ marginBottom: 4 }}>{s.name}</h1>
+        <div className="muted">
+          Organised by {s.ownerName} · {s.schedule === "daily" ? "📅 one match a day" : "⚡ on the spot"} · {s.playerCount} player
+          {s.playerCount === 1 ? "" : "s"} · {s.status === "open" ? "waiting to start" : s.status}
+        </div>
+      </div>
+      <div className={open && s.memberNames.length ? "grid2" : ""}>
+        {open && (
+          <form className="card stack" onSubmit={join}>
+            <h2>Join this league</h2>
+            <div>
+              <label htmlFor="jn">Your full name</label>
+              <input id="jn" required autoFocus value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="First and last name" autoComplete="name" />
+            </div>
+            {err && <div className="error">{err}</div>}
+            <button className="btn pink big" disabled={busy || !fullName.trim()}>
+              Join league
+            </button>
+            <p className="muted small" style={{ margin: 0 }}>
+              You’ll get a personal 4-digit PIN. Keep it so you can sign back in on another phone or computer.
+            </p>
+          </form>
+        )}
+        {s.memberNames.length > 0 && (
+          <form className="card stack" onSubmit={signin}>
+            <h2>{open ? "Already joined?" : "Sign in to play"}</h2>
+            <div>
+              <label htmlFor="who">Your name</label>
+              <select id="who" required value={who} onChange={(e) => setWho(e.target.value)}>
+                <option value="">Choose your name…</option>
+                {s.memberNames.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pin">Your 4-digit PIN</label>
+              <input id="pin" className="pin" inputMode="numeric" maxLength={4} required value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="••••" />
+            </div>
+            {err2 && <div className="error">{err2}</div>}
+            <button className="btn big" disabled={busy || !who || pin.length !== 4}>
+              Sign in
+            </button>
+            <p className="muted small" style={{ margin: 0 }}>Forgotten your PIN? Ask the organiser, {s.ownerName}. They can look it up.</p>
+          </form>
+        )}
+      </div>
+      {!open && <p className="center muted small">This league has started, so new players can’t join.</p>}
+    </div>
+  );
+}
+
+/** Your PIN and personal link, plus (for the organiser) everyone's PINs. */
+function AccessModal({ s, welcome, onClose, onSignOut }: { s: LeagueState; welcome: boolean; onClose: () => void; onSignOut: () => void }) {
+  const [copied, setCopied] = useState("");
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const personal = `${origin}/league/${s.code}/me/${s.me!.key}`;
+  const invite = `${origin}/league/${s.code}`;
+  const copy = (what: string, text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopied(what);
+    setTimeout(() => setCopied(""), 1500);
+  };
+  return (
+    <Modal title={welcome ? "🎉 You’re in! Save your access details" : "🔑 Your access"} onClose={onClose}>
+      <div className="stack">
+        <div className="banner">
+          <div className="muted small">Signed in as</div>
+          <b>{s.me!.name}</b>
+          <div className="spread" style={{ marginTop: 10 }}>
+            <div>
+              <div className="muted small">League code</div>
+              <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: 3 }}>{s.code}</div>
+            </div>
+            <div>
+              <div className="muted small">Your PIN</div>
+              <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: 6 }}>{s.me!.pin}</div>
+            </div>
+          </div>
+        </div>
+        <p className="small" style={{ margin: 0 }}>
+          This device will remember you. To play on another phone or computer, open the league and sign in with your name and
+          PIN, or use your personal link below. <b>Don’t share your personal link or PIN.</b> Anyone with them can play as you.
+        </p>
+        <div className="rowflex">
+          <button className="btn" onClick={() => copy("personal", personal)}>
+            {copied === "personal" ? "Copied ✓" : "Copy my personal link"}
+          </button>
+          <button
+            className="btn ghost"
+            onClick={() => copy("details", `${s.name}\nLeague code: ${s.code}\nName: ${s.me!.name}\nPIN: ${s.me!.pin}\nMy link: ${personal}`)}
+          >
+            {copied === "details" ? "Copied ✓" : "Copy all details"}
+          </button>
+        </div>
+        <div className="hist">
+          <div className="muted small">Invite others with the league link (no PIN needed to join):</div>
+          <div className="spread">
+            <code className="small">{invite}</code>
+            <button className="btn ghost sm" onClick={() => copy("invite", invite)}>
+              {copied === "invite" ? "Copied ✓" : "Copy"}
+            </button>
+          </div>
+        </div>
+        {s.pins && (
+          <details className="hist">
+            <summary style={{ cursor: "pointer", fontWeight: 700 }}>Organiser: everyone’s PINs</summary>
+            <p className="muted small">Give a player their PIN if they’ve lost it. Only you can see this.</p>
+            {s.pins.map((p) => (
+              <div className="spread small" key={p.uid} style={{ padding: "4px 0", borderBottom: "1px solid var(--line)" }}>
+                <span>{p.name}</span>
+                <b style={{ letterSpacing: 3 }}>{p.pin}</b>
+              </div>
+            ))}
+          </details>
+        )}
+        <button
+          className="btn ghost sm"
+          onClick={async () => {
+            if (!confirm("Sign out of this league on this device? You’ll need your name and PIN to get back in.")) return;
+            await api(`/api/leagues/${s.code}`, { action: "signout" });
+            onClose();
+            onSignOut();
+          }}
+        >
+          Sign out on this device
+        </button>
       </div>
     </Modal>
   );

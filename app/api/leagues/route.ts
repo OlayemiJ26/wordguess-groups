@@ -1,39 +1,16 @@
 import { NextResponse } from "next/server";
-import { currentUser, requireUser } from "@/lib/auth";
-import { createLeague, getLeague, getPlayers } from "@/lib/league";
+import { createLeague } from "@/lib/league";
+import { groupModeAvailable } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-/** The signed-in user's leagues. */
-export async function GET() {
-  const u = await currentUser();
-  if (!u) return NextResponse.json({ leagues: [] });
-  const leagues = (
-    await Promise.all(
-      u.leagues.map(async (code) => {
-        const l = await getLeague(code);
-        if (!l) return null;
-        const players = await getPlayers(code);
-        return {
-          code: l.code,
-          name: l.name,
-          status: l.status,
-          schedule: l.schedule,
-          players: Object.keys(players).length,
-          isOwner: l.ownerId === u.id,
-        };
-      })
-    )
-  ).filter(Boolean);
-  return NextResponse.json({ leagues });
-}
-
 export async function POST(req: Request) {
+  if (!groupModeAvailable) return NextResponse.json({ error: "Leagues need the Redis database connected" }, { status: 503 });
   try {
-    const u = await requireUser();
     const b = await req.json();
     const vowels = b.vowels === null || b.vowels === undefined || b.vowels === "" ? null : Number(b.vowels);
-    const l = await createLeague(u, {
+    const { league, member } = await createLeague({
+      fullName: String(b.fullName || ""),
       name: String(b.name || ""),
       schedule: b.schedule === "daily" ? "daily" : "live",
       timeLimit: Number(b.timeLimit) || 600,
@@ -41,9 +18,8 @@ export async function POST(req: Request) {
       play: b.play !== false,
       deadlineDays: b.deadlineDays === null || b.deadlineDays === undefined || b.deadlineDays === "" ? null : Number(b.deadlineDays),
     });
-    return NextResponse.json({ code: l.code });
+    return NextResponse.json({ code: league.code, name: league.name, pin: member.pin, key: member.key });
   } catch (e) {
-    const err = e as Error & { status?: number };
-    return NextResponse.json({ error: err.message }, { status: err.status ?? 400 });
+    return NextResponse.json({ error: (e as Error).message }, { status: 400 });
   }
 }
