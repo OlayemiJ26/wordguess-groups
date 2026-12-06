@@ -31,8 +31,32 @@ export function normalizeHash(raw: unknown): Record<string, string> {
   );
 }
 
-const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+/**
+ * Finds the Upstash REST credentials. Vercel's integration names them KV_REST_API_URL / KV_REST_API_TOKEN,
+ * Upstash's own uses UPSTASH_REDIS_REST_URL / _TOKEN, and either may have a custom prefix (e.g. STORAGE_KV_REST_API_URL).
+ */
+function findCreds() {
+  const env = process.env;
+  const pairs: [string, string][] = [
+    ["KV_REST_API_URL", "KV_REST_API_TOKEN"],
+    ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"],
+  ];
+  for (const [u, t] of pairs) if (env[u] && env[t]) return { url: env[u]!, token: env[t]!, via: u };
+  for (const name of Object.keys(env)) {
+    for (const [u, t] of pairs) {
+      if (name.endsWith("_" + u)) {
+        const prefix = name.slice(0, -u.length);
+        const tok = env[prefix + t];
+        if (env[name] && tok) return { url: env[name]!, token: tok, via: name };
+      }
+    }
+  }
+  return null;
+}
+const creds = findCreds();
+const url = creds?.url;
+const token = creds?.token;
+export const credsSource = creds?.via ?? null;
 
 function redisStore(): Store {
   const r = new Redis({ url: url!, token: token!, automaticDeserialization: false });

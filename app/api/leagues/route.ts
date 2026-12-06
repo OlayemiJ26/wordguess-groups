@@ -5,7 +5,7 @@ import { groupModeAvailable } from "@/lib/store";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  if (!groupModeAvailable) return NextResponse.json({ error: "Leagues need the Redis database connected" }, { status: 503 });
+  if (!groupModeAvailable) return NextResponse.json({ error: "Leagues need the Upstash Redis database connected to this Vercel project. Open /api/health to check." }, { status: 503 });
   try {
     const b = await req.json();
     const vowels = b.vowels === null || b.vowels === undefined || b.vowels === "" ? null : Number(b.vowels);
