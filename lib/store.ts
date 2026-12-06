@@ -8,12 +8,27 @@ import { Redis } from "@upstash/redis";
 export interface Store {
   kind: "redis" | "memory";
   get(key: string): Promise<string | null>;
-  set(key: string, value: string, ttlSec: number): Promise<void>;
+  set(key: string, value: string, ttlSec?: number): Promise<void>;
+  del(key: string): Promise<void>;
   setNX(key: string, value: string, ttlSec: number): Promise<boolean>;
-  hset(key: string, field: string, value: string, ttlSec: number): Promise<void>;
+  hset(key: string, field: string, value: string, ttlSec?: number): Promise<void>;
+  hdel(key: string, field: string): Promise<void>;
   hget(key: string, field: string): Promise<string | null>;
   hgetall(key: string): Promise<Record<string, string>>;
   lpush(key: string, value: string): Promise<void>;
+}
+
+/** Upstash returns HGETALL as a flat [field, value, ...] array when automaticDeserialization is off. */
+export function normalizeHash(raw: unknown): Record<string, string> {
+  if (!raw) return {};
+  if (Array.isArray(raw)) {
+    const out: Record<string, string> = {};
+    for (let i = 0; i + 1 < raw.length; i += 2) out[String(raw[i])] = String(raw[i + 1]);
+    return out;
+  }
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).map(([f, v]) => [f, typeof v === "string" ? v : JSON.stringify(v)])
+  );
 }
 
 const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
@@ -25,27 +40,22 @@ function redisStore(): Store {
     kind: "redis",
     get: async (k) => ((await r.get<string>(k)) ?? null),
     set: async (k, v, ttl) => {
-      await r.set(k, v, { ex: ttl });
+      if (ttl) await r.set(k, v, { ex: ttl });
+      else await r.set(k, v);
+    },
+    del: async (k) => {
+      await r.del(k);
     },
     setNX: async (k, v, ttl) => (await r.set(k, v, { ex: ttl, nx: true })) === "OK",
     hset: async (k, f, v, ttl) => {
       await r.hset(k, { [f]: v });
-      await r.expire(k, ttl);
+      if (ttl) await r.expire(k, ttl);
+    },
+    hdel: async (k, f) => {
+      await r.hdel(k, f);
     },
     hget: async (k, f) => ((await r.hget<string>(k, f)) ?? null),
-    hgetall: async (k) => {
-      // With automaticDeserialization off, Upstash returns HGETALL as a flat [field, value, ...] array.
-      const raw = (await r.hgetall(k)) as unknown;
-      if (!raw) return {};
-      if (Array.isArray(raw)) {
-        const out: Record<string, string> = {};
-        for (let i = 0; i + 1 < raw.length; i += 2) out[String(raw[i])] = String(raw[i + 1]);
-        return out;
-      }
-      return Object.fromEntries(
-        Object.entries(raw as Record<string, unknown>).map(([f, v]) => [f, typeof v === "string" ? v : JSON.stringify(v)])
-      );
-    },
+    hgetall: async (k) => normalizeHash(await r.hgetall(k)),
     lpush: async (k, v) => {
       await r.lpush(k, v);
       await r.ltrim(k, 0, 9999);
@@ -61,6 +71,7 @@ function memoryStore(): Store {
     kind: "memory",
     get: async (k) => m.kv.get(k) ?? null,
     set: async (k, v) => void m.kv.set(k, v),
+    del: async (k) => void m.kv.delete(k),
     setNX: async (k, v) => {
       if (m.kv.has(k)) return false;
       m.kv.set(k, v);
@@ -70,8 +81,10 @@ function memoryStore(): Store {
       if (!m.h.has(k)) m.h.set(k, new Map());
       m.h.get(k)!.set(f, v);
     },
+    hdel: async (k, f) => void m.h.get(k)?.delete(f),
     hget: async (k, f) => m.h.get(k)?.get(f) ?? null,
-    hgetall: async (k) => Object.fromEntries(m.h.get(k) ?? []),
+    // Locally we mimic Upstash's flat-array reply so the same parsing path is exercised.
+    hgetall: async (k) => normalizeHash([...(m.h.get(k) ?? [])].flat()),
     lpush: async (k, v) => {
       if (!m.l.has(k)) m.l.set(k, []);
       m.l.get(k)!.unshift(v);

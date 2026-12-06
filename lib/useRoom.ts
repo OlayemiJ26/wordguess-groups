@@ -3,10 +3,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./client";
 import type { Tile } from "./words";
 import type { Row } from "@/components/Leaderboard";
+import type { Breakdown } from "./scoring";
+
+export type HistItem = {
+  round: number;
+  word: string | null;
+  guesses: string[];
+  tiles: Tile[][];
+  solved: boolean;
+  timeMs: number | null;
+  breakdown: Breakdown;
+  hidden: boolean;
+};
 
 export type RoomState = {
   pin: string;
   hostName: string;
+  mode: "together" | "pace";
   status: "lobby" | "playing" | "reveal" | "finished";
   round: number;
   rounds: number;
@@ -17,16 +30,31 @@ export type RoomState = {
   isHost: boolean;
   me: null | {
     name: string;
+    round: number;
+    started: boolean;
+    startedAt: number;
     guesses: string[];
     tiles: Tile[][];
     solved: boolean;
     done: boolean;
     timeMs: number | null;
     splits: number[];
+    breakdown: Breakdown | null;
     points: number;
+    last: HistItem | null;
   };
   word: string | null;
-  progress: { pid: string; name: string; attempts: number; done: boolean; solved: boolean; timeMs: number | null; points: number }[];
+  progress: {
+    pid: string;
+    name: string;
+    round: number;
+    attempts: number;
+    started: boolean;
+    done: boolean;
+    solved: boolean;
+    timeMs: number | null;
+    points: number;
+  }[];
   leaderboard: Row[];
   playerCount: number;
 };
@@ -54,7 +82,7 @@ export function useRoom(pin: string, q: { pid?: string | null; hostKey?: string 
 
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 1500);
+    const t = setInterval(refresh, 2000);
     return () => clearInterval(t);
   }, [refresh]);
 
@@ -64,8 +92,12 @@ export function useRoom(pin: string, q: { pid?: string | null; hostKey?: string 
   }, []);
 
   const serverNow = now + offset.current;
-  const remainingMs = state && state.status === "playing" ? Math.max(0, state.startedAt + state.timeLimit * 1000 - serverNow) : 0;
-  const elapsedMs = state && state.status === "playing" ? Math.max(0, serverNow - state.startedAt) : 0;
+  const remainingMs =
+    state && state.status === "playing" && state.mode === "together"
+      ? Math.max(0, state.startedAt + state.timeLimit * 1000 - serverNow)
+      : 0;
+  const elapsedMs =
+    state && state.status === "playing" && state.mode === "together" ? Math.max(0, serverNow - state.startedAt) : 0;
 
-  return { state, error, refresh, remainingMs, elapsedMs };
+  return { state, error, refresh, remainingMs, elapsedMs, serverNow };
 }

@@ -10,6 +10,7 @@ export default function Host() {
   const [rounds, setRounds] = useState(5);
   const [minutes, setMinutes] = useState(10);
   const [vowels, setVowels] = useState<number | null>(null);
+  const [mode, setMode] = useState<"together" | "pace">("together");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => setHostName(getName()), []);
@@ -19,7 +20,7 @@ export default function Host() {
     setBusy(true);
     setErr("");
     try {
-      const { pin, hostKey } = await api("/api/rooms", { hostName, rounds, timeLimit: minutes * 60, vowels });
+      const { pin, hostKey } = await api("/api/rooms", { hostName, rounds, timeLimit: minutes * 60, vowels, mode });
       storage.set(`wr:host:${pin}`, hostKey);
       if (hostName) setName(hostName);
       router.push(`/room/${pin}/host`);
@@ -33,18 +34,46 @@ export default function Host() {
     <form className="card stack" style={{ maxWidth: 520, margin: "30px auto" }} onSubmit={create}>
       <h2>Host a group game</h2>
       <p className="muted" style={{ marginTop: -6 }}>
-        Everyone gets the same words each round. Points reward speed and fewer guesses.
+        Everyone gets the same words. Points for solving, speed and fewer guesses —{" "}
+        <a href="/how-to-play#scoring" target="_blank">
+          see scoring
+        </a>
+        . Want a head-to-head league instead? <a href="/league">Create a league</a>.
       </p>
       <div>
         <label htmlFor="hn">Host name</label>
         <input id="hn" maxLength={24} value={hostName} onChange={(e) => setHostName(e.target.value)} placeholder="e.g. Quiz Master" />
       </div>
       <div>
-        <label>Number of rounds: {rounds}</label>
+        <label>Game mode</label>
+        <div className="vs">
+          {(
+            [
+              ["together", "👥 Together", "Everyone plays the same word at the same time. The round ends when all players finish or time runs out, then you move everyone on."],
+              ["pace", "🏃 Own pace", "Players move straight on to the next word when they finish. Each word has its own clock. No waiting for others."],
+            ] as const
+          ).map(([v, t, d]) => (
+            <button
+              type="button"
+              key={v}
+              className={`card choice ${mode === v ? "on" : ""}`}
+              onClick={() => setMode(v)}
+              style={{ textAlign: "left", cursor: "pointer", color: "inherit" }}
+            >
+              <b>{t}</b>
+              <div className="muted small" style={{ marginTop: 4 }}>
+                {d}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <label>Number of words: {rounds}</label>
         <input type="range" min={1} max={20} value={rounds} onChange={(e) => setRounds(Number(e.target.value))} />
       </div>
       <div>
-        <label htmlFor="tm">Time per round</label>
+        <label htmlFor="tm">Time limit per word</label>
         <select id="tm" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((m) => (
             <option key={m} value={m}>

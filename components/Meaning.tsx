@@ -46,8 +46,13 @@ export function Meaning({ word, autoOpen = false }: { word: string; autoOpen?: b
 
   return (
     <div className="meaning">
-      <div className="meaning-head">
-        <strong>{word.toUpperCase()}</strong> {phonetic && <span className="muted">{phonetic}</span>}
+      <div className="meaning-head spread">
+        <span>
+          <strong>{word.toUpperCase()}</strong> {phonetic && <span className="muted">{phonetic}</span>}
+        </span>
+        <button className="btn ghost sm" onClick={() => setOpen(false)}>
+          Hide meaning ▴
+        </button>
       </div>
       {loading && <p className="muted">Looking it up…</p>}
       {defs && (

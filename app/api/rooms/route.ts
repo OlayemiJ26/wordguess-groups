@@ -16,6 +16,7 @@ export async function POST(req: Request) {
       rounds: Number(body.rounds) || 5,
       timeLimit: Number(body.timeLimit) || 600,
       vowels: vowels !== null && vowels >= 0 && vowels <= 4 ? vowels : null,
+      mode: body.mode === "pace" ? "pace" : "together",
     });
     return NextResponse.json({ pin: room.pin, hostKey: room.hostKey });
   } catch (e) {

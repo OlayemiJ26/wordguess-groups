@@ -14,6 +14,7 @@ export default function HostRoom() {
   const [hostKey, setHostKey] = useState<string | null>(null);
   const [origin, setOrigin] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     setHostKey(storage.get(`wr:host:${pin}`));
     setOrigin(window.location.origin);
@@ -21,7 +22,8 @@ export default function HostRoom() {
 
   const { state, error, refresh, remainingMs } = useRoom(pin, { hostKey });
 
-  const act = async (action: "start" | "next" | "endRound") => {
+  const act = async (action: "start" | "next" | "endRound" | "endGame") => {
+    if (action === "endGame" && !confirm("End the game now for everyone? Final results will be shown.")) return;
     setBusy(true);
     try {
       await api(`/api/rooms/${pin}`, { action, hostKey });
@@ -45,8 +47,18 @@ export default function HostRoom() {
       </div>
     );
 
+  const pace = state.mode === "pace";
   const joinUrl = `${origin}/join?pin=${pin}`;
   const vowelLabel = VOWEL_OPTIONS.find((o) => o.value === state.vowels)?.label ?? "Any";
+  const summary = `${pace ? "Own pace" : "Together"} mode · ${state.rounds} words · ${state.timeLimit / 60} min per word · words: ${vowelLabel}`;
+  const lb = (opts: { defaultOpen?: boolean; collapsible?: boolean; title?: string } = {}) => (
+    <Leaderboard rows={state.leaderboard} pin={pin} viewer={{ hostKey }} {...opts} />
+  );
+  const endGameBtn = (
+    <button className="btn danger" disabled={busy} onClick={() => act("endGame")}>
+      End game
+    </button>
+  );
 
   if (state.status === "lobby")
     return (
@@ -56,13 +68,19 @@ export default function HostRoom() {
           <div className="pinnum">{pin}</div>
         </div>
         <div className="spread">
-          <div className="muted">
-            {state.rounds} rounds · {state.timeLimit / 60} min per round · words: {vowelLabel}
-          </div>
+          <div className="muted">{summary}</div>
           <div className="rowflex">
-            <button className="btn ghost" onClick={() => navigator.clipboard?.writeText(joinUrl)}>
-              Copy invite link
+            <button
+              className="btn ghost"
+              onClick={() => {
+                navigator.clipboard?.writeText(joinUrl);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              {copied ? "Copied ✓" : "Copy invite link"}
             </button>
+            {endGameBtn}
             <button className="btn green big" disabled={busy || state.playerCount === 0} onClick={() => act("start")}>
               Start game ▶
             </button>
@@ -87,34 +105,40 @@ export default function HostRoom() {
       </div>
     );
 
-  const roundLabel = `Round ${state.round + 1} of ${state.rounds}`;
-
   if (state.status === "playing") {
     const done = state.progress.filter((p) => p.done).length;
     return (
       <div className="stack">
         <div className="spread">
-          <h2 style={{ margin: 0 }}>{roundLabel}</h2>
+          <h2 style={{ margin: 0 }}>{pace ? "Own-pace game in progress" : `Round ${state.round + 1} of ${state.rounds}`}</h2>
           <div className="rowflex">
-            <Countdown ms={remainingMs} total={state.timeLimit} />
-            <button className="btn danger" disabled={busy} onClick={() => act("endRound")}>
-              End round now
-            </button>
+            {!pace && <Countdown ms={remainingMs} total={state.timeLimit} />}
+            {!pace && (
+              <button className="btn ghost" disabled={busy} onClick={() => act("endRound")}>
+                End round now
+              </button>
+            )}
+            {endGameBtn}
           </div>
         </div>
         <p className="muted" style={{ margin: 0 }}>
-          {done} of {state.playerCount} finished · PIN {pin}
+          {done} of {state.playerCount} {pace ? "finished all words" : "finished"} · PIN {pin} · {summary}
         </p>
         <div className="card">
           {state.progress.map((p) => (
             <div className="progress-row" key={p.pid}>
               <span className="nm">{p.name}</span>
-              <span className="dots">
-                {Array.from({ length: 6 }, (_, i) => (
-                  <i key={i} className={i < p.attempts ? (p.solved && i === p.attempts - 1 ? "win" : "used") : ""} />
-                ))}
-              </span>
-              {p.done ? (
+              {pace && <span className="badge">{p.done ? "all done" : `word ${p.round + 1}/${state.rounds}`}</span>}
+              {!p.done && (
+                <span className="dots">
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <i key={i} className={i < p.attempts ? "used" : ""} />
+                  ))}
+                </span>
+              )}
+              {pace ? (
+                <span className="badge">{p.done ? "✓" : p.started ? "playing" : "between words"}</span>
+              ) : p.done ? (
                 p.solved ? (
                   <span className="badge win">{formatTime(p.timeMs!)}</span>
                 ) : (
@@ -126,6 +150,7 @@ export default function HostRoom() {
             </div>
           ))}
         </div>
+        {lb({ defaultOpen: true, title: "Live leaderboard" })}
       </div>
     );
   }
@@ -139,45 +164,54 @@ export default function HostRoom() {
       {state.status === "finished" && (
         <>
           <h1 className="center">🏆 Final leaderboard</h1>
-          <Podium rows={state.leaderboard} />
+          <Podium rows={state.leaderboard.map((r) => ({ key: r.pid, name: r.name, points: r.points }))} />
         </>
       )}
-      <div className="card result stack" style={{ alignItems: "center" }}>
-        <div className="muted">{roundLabel} — the word was</div>
-        <div className="word">{state.word?.toUpperCase()}</div>
-        <Meaning word={state.word!} />
-      </div>
-      <div className="grid2">
-        <div className="card lb">
-          <h3>This round</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Player</th>
-                <th className="num">Guesses</th>
-                <th className="num">Time</th>
-                <th className="num">Points</th>
-              </tr>
-            </thead>
-            <tbody>
-              {roundRows.map((p) => (
-                <tr key={p.pid}>
-                  <td>{p.name}</td>
-                  <td className="num">{p.solved ? `${p.attempts}/6` : p.attempts ? "✗" : "—"}</td>
-                  <td className="num">{p.solved ? formatTime(p.timeMs!) : "—"}</td>
-                  <td className="num strong">{p.points}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {!pace && state.word && (
+        <div className="card result stack" style={{ alignItems: "center" }}>
+          <div className="muted">
+            Round {state.round + 1} of {state.rounds} — the word was
+          </div>
+          <div className="word">{state.word.toUpperCase()}</div>
+          <Meaning word={state.word} />
         </div>
-        <Leaderboard rows={state.leaderboard} title="Overall" />
+      )}
+      <div className={!pace && state.status === "reveal" ? "grid2" : ""}>
+        {!pace && state.status === "reveal" && (
+          <div className="card lb">
+            <h3>This round</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  <th className="num">Guesses</th>
+                  <th className="num">Time</th>
+                  <th className="num">Points</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roundRows.map((p) => (
+                  <tr key={p.pid}>
+                    <td>{p.name}</td>
+                    <td className="num">{p.solved ? `${p.attempts}/6` : p.attempts ? "✗" : "—"}</td>
+                    <td className="num">{p.solved ? formatTime(p.timeMs!) : "—"}</td>
+                    <td className="num strong">{p.points}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {lb({ collapsible: false, title: state.status === "finished" ? "Final standings" : "Overall" })}
       </div>
-      <div className="center">
+      <div className="center rowflex" style={{ justifyContent: "center" }}>
         {state.status === "reveal" ? (
-          <button className="btn big green" disabled={busy} onClick={() => act("next")}>
-            Next round ({state.round + 2} of {state.rounds}) ▶
-          </button>
+          <>
+            {endGameBtn}
+            <button className="btn big green" disabled={busy} onClick={() => act("next")}>
+              Next round ({state.round + 2} of {state.rounds}) ▶
+            </button>
+          </>
         ) : (
           <Link className="btn big" href="/host">
             Host another game

@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Board } from "@/components/Board";
+import { Board, useSettled } from "@/components/Board";
+import { BreakdownLine } from "@/components/Modal";
+import { scoreWord } from "@/lib/scoring";
 import { Keyboard, letterStates } from "@/components/Keyboard";
 import { Meaning } from "@/components/Meaning";
 import { api, getName, sessionId, setName, storage } from "@/lib/client";
@@ -25,6 +27,8 @@ export default function Solo() {
   const [shake, setShake] = useState(false);
   const [stats, setStats] = useState<Stats>(EMPTY);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const settled = useSettled(guesses.length);
+  const revealing = settled < guesses.length;
 
   useEffect(() => {
     setN(getName());
@@ -85,7 +89,7 @@ export default function Solo() {
 
   const onKey = useCallback(
     (k: string) => {
-      if (finished || !answer) return;
+      if (finished || !answer || revealing) return;
       if (k === "back") return setCurrent((c) => c.slice(0, -1));
       if (k === "enter") {
         if (current.length < 5) {
@@ -116,7 +120,7 @@ export default function Solo() {
       setCurrent((c) => (c.length < 5 ? c + k : c));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [current, guesses, tiles, splits, answer, finished, startedAt]
+    [current, guesses, tiles, splits, answer, finished, startedAt, revealing]
   );
 
   if (name === null) return null;
@@ -158,7 +162,7 @@ export default function Solo() {
         </div>
         {!startedAt && <p className="muted" style={{ margin: 0 }}>The clock starts on your first letter.</p>}
         <Board guesses={guesses} tiles={tiles} current={current} shake={shake} />
-        {finished ? (
+        {finished && !revealing ? (
           <div className="card result stack" style={{ width: "100%", maxWidth: 520, alignItems: "center" }}>
             <div>{finished.won ? `🎉 Solved in ${guesses.length} ${guesses.length === 1 ? "guess" : "guesses"}` : "Out of guesses — the word was"}</div>
             <div className="word">{answer.toUpperCase()}</div>
@@ -166,6 +170,12 @@ export default function Solo() {
               <div>
                 Time: <b>{formatTime(finished.ms)}</b>
               </div>
+            )}
+            {finished.won && (
+              <>
+                <BreakdownLine b={scoreWord(true, guesses.length, finished.ms, 600000)} />
+                <div className="muted small">Score as it would count in a 10-minute group round</div>
+              </>
             )}
             <div className="splits">
               {splits.map((s, i) => (
@@ -182,7 +192,7 @@ export default function Solo() {
             </div>
           </div>
         ) : (
-          <Keyboard onKey={onKey} states={letterStates(guesses, tiles)} />
+          <Keyboard onKey={onKey} states={letterStates(guesses.slice(0, settled), tiles.slice(0, settled))} />
         )}
       </div>
 

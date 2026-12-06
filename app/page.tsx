@@ -68,12 +68,24 @@ export default function Home() {
         <div className="card mode">
           <div className="icon">🏆</div>
           <h2>Host a game</h2>
-          <p>Set the rounds and time limit, share the PIN, and watch the leaderboard live.</p>
+          <p>Play together or at your own pace. Share the PIN and watch the live leaderboard.</p>
           <Link className="btn ghost" href="/host">
             Create a game
           </Link>
         </div>
+
+        <div className="card mode">
+          <div className="icon">⚔️</div>
+          <h2>H2H league</h2>
+          <p>Home-and-away league, one on one. Win 3, draw 1. Play on the spot or one match a day.</p>
+          <Link className="btn ghost" href="/league">
+            Leagues
+          </Link>
+        </div>
       </div>
+      <p className="center muted">
+        New here? <Link href="/how-to-play">How to play</Link> · <Link href="/how-to-play#scoring">How scoring works</Link>
+      </p>
     </div>
   );
 }

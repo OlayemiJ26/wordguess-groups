@@ -1,27 +1,37 @@
 # WordRush
 
-A five-letter word guessing game with solo play and Kahoot-style live group games.
+A five-letter word game with solo play, live group games and head-to-head leagues.
 
-- **Solo (guest):** enter a name, guess the word in 6 tries, timed, with a "See meaning" button. Choose words with 0–4 vowels (or any). Every solo game is logged server-side with name, word, attempts and time.
-- **Group games:** a host picks the number of rounds (1–20), time per round (1–10 min) and word type, then shares a 6-digit PIN. Everyone gets the same word each round. Guesses are checked on the server; time and attempts are recorded per player, and a live leaderboard is shown after every round, with a podium at the end.
-- **Words:** about 2,300 common answer words and about 12,700 accepted guesses. Guesses that aren't real English words are rejected.
-- **Scoring:** for a solved word, 500–1000 points for speed, plus 100 for each unused guess.
+## Modes
+- **Solo:** play as a guest, timed, with "See meaning" and words with 0–4 vowels (or any).
+- **Group: Together:** the host shares a PIN and everyone plays the same word at the same time.
+- **Group: Own pace:** the same words for everyone, but each player moves on when they finish. Each word has its own clock.
+- **H2H league:** for signed-in players (full name, email, phone, password).
+  - Double round robin, first legs then second legs, with at least 4 players.
+  - Win 3, draw 1, loss 0. Word points count as goals for and decide ties.
+  - Schedules: **On the spot** (every match open at once) or **Daily** (one matchday opens at midnight UK time).
+
+All modes have a live leaderboard (summary and detailed views) and per-player word history with spoiler protection. The rules are on `/how-to-play`.
+
+## Scoring (per word, max 1,000)
+- Solve bonus: 400
+- Speed: 0–300, falling in a straight line to 0 at the time limit
+- Attempts: 300 / 250 / 200 / 150 / 100 / 50 for guesses 1–6
+
+A word that isn't solved scores 0.
 
 ## Deploy on Vercel
+1. Import the repo. The framework is pinned to Next.js in `vercel.json`.
+2. In the project's Storage tab, add **Upstash for Redis** and connect it. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+3. Set Settings → Deployment Protection → Vercel Authentication to **Disabled**, so invite links are public.
 
-1. Import this repo in Vercel (framework preset: Next.js). No settings need changing.
-2. In the project's **Storage** tab, add **Upstash for Redis** (free tier) and connect it to the project. Vercel sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` for you.
-3. Redeploy. Group games now work.
-
-Solo play works without Redis. Group games need it.
+Redis needs no schema or migrations. Keys are created as needed:
+- `room:*` keys expire after 24 hours.
+- `user:*`, `league:*` and `session:*` hold accounts, leagues and logins. Sessions last 30 days.
 
 ## Local development
-
 ```bash
 npm install
 npm run dev
 ```
-
-Locally, without Redis env vars, data is held in memory.
-
-Definitions come from the free [dictionaryapi.dev](https://dictionaryapi.dev). Word lists come from SCOWL (`wordlist-english`) and `an-array-of-english-words`.
+Without Redis env vars, data is kept in memory. `WR_TEST_WORDS=crane,lymph,...` fixes the word order for local testing only. Never set it on Vercel.

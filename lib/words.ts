@@ -14,6 +14,12 @@ export function isValidWord(w: string) {
 
 /** Pick `n` distinct random answers. vowels = null means any vowel count. */
 export function pickWords(n: number, vowels: number | null = null): string[] {
+  // Local testing only: WR_TEST_WORDS=crane,lymph,... fixes the word order. Never set in production.
+  const fixed = typeof process !== "undefined" ? process.env.WR_TEST_WORDS : undefined;
+  if (fixed) {
+    const list = fixed.split(",");
+    return Array.from({ length: n }, (_, i) => list[i % list.length]);
+  }
   let pool = vowels === null ? ANSWERS : ANSWERS.filter((w) => vowelCount(w) === vowels);
   if (pool.length === 0) pool = ANSWERS;
   const copy = [...pool];
