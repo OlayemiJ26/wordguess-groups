@@ -39,6 +39,7 @@ export async function POST(req: Request) {
       timeLimit: Number(b.timeLimit) || 600,
       vowels: vowels !== null && vowels >= 0 && vowels <= 4 ? vowels : null,
       play: b.play !== false,
+      deadlineDays: b.deadlineDays === null || b.deadlineDays === undefined || b.deadlineDays === "" ? null : Number(b.deadlineDays),
     });
     return NextResponse.json({ code: l.code });
   } catch (e) {

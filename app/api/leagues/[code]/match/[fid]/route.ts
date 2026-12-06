@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { beginMatch, guessMatch, loadLeague, mkey, sideView, unlocked } from "@/lib/league";
+import { beginMatch, deadlineDate, guessMatch, loadLeague, matchState, mkey, sideView, unlocked } from "@/lib/league";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ code: string; fid: string }> };
@@ -32,6 +32,11 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       unlocked: unlocked(l, f),
       mySide: meHome ? "home" : meAway ? "away" : null,
       complete,
+      outcome: complete ? matchState(f, results).outcome : null,
+      deadline: deadlineDate(l, f),
+      today: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date()),
+      homeForfeit: !!home?.forfeit,
+      awayForfeit: !!away?.forfeit,
       word: complete || finished || iFinished ? f.word : null,
       home: { uid: f.home, name: players[f.home]?.name ?? "Removed player", ...sideView(f, home, showHome) },
       away: { uid: f.away, name: players[f.away]?.name ?? "Removed player", ...sideView(f, away, showAway) },

@@ -3,6 +3,7 @@ import { getUser, saveUser, User } from "./auth";
 import { evaluate, isValidWord, pickWords, Tile } from "./words";
 import { Breakdown, scoreWord, ZERO } from "./scoring";
 import { MAX_ATTEMPTS, MAX_TIME_SEC } from "./game";
+import { appUrl, layout, sendEmail } from "./email";
 
 export const MIN_PLAYERS = 4;
 export const WIN = 3;
@@ -29,6 +30,12 @@ export interface League {
   fixtures: Fixture[];
   matchdays: number;
   startDate: string | null; // Europe/London date the league started (yyyy-mm-dd)
+  /**
+   * Daily leagues only. null = missed matches can be played any time.
+   * 0 = must be played on the day the matchday opens, 1 = within 2 days, and so on.
+   * After the deadline, a player who hasn't played loses the match (forfeit).
+   */
+  deadlineDays: number | null;
   createdAt: number;
 }
 export interface LPlayer {
@@ -44,12 +51,14 @@ export interface MatchResult {
   startedAt: number;
   breakdown: Breakdown;
   points: number;
+  forfeit?: boolean;
 }
 
 const leagueKey = (c: string) => `league:${c}`;
 const playersKey = (c: string) => `league:${c}:players`;
 const resultsKey = (c: string) => `league:${c}:results`;
 const mkey = (fid: string, uid: string) => `${fid}:${uid}`;
+const ACTIVE = "leagues:active"; // index of running leagues, used by the daily reminder job
 
 export const londonDate = (t = Date.now()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(t));
@@ -61,6 +70,16 @@ export function dayIndex(l: League) {
 }
 export const unlocked = (l: League, f: Fixture) =>
   l.status !== "open" && (l.schedule === "live" || f.md - 1 <= dayIndex(l));
+
+const hasDeadline = (l: League) => l.schedule === "daily" && l.deadlineDays !== null && l.deadlineDays !== undefined;
+/** Last London date a fixture can be played on, or null if there's no deadline. */
+export function deadlineDate(l: League, f: Fixture) {
+  if (!hasDeadline(l) || !l.startDate) return null;
+  const d = new Date(Date.parse(l.startDate + "T12:00:00Z") + (f.md - 1 + (l.deadlineDays ?? 0)) * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+export const deadlinePassed = (l: League, f: Fixture) =>
+  hasDeadline(l) && l.status !== "open" && dayIndex(l) > f.md - 1 + (l.deadlineDays ?? 0);
 
 export async function getLeague(code: string): Promise<League | null> {
   const raw = await store.get(leagueKey(code.toUpperCase()));
@@ -89,7 +108,7 @@ async function addLeagueToUser(user: User, code: string) {
 
 export async function createLeague(
   user: User,
-  opts: { name: string; schedule: Schedule; timeLimit: number; vowels: number | null; play: boolean }
+  opts: { name: string; schedule: Schedule; timeLimit: number; vowels: number | null; play: boolean; deadlineDays: number | null }
 ) {
   const name = opts.name.trim().slice(0, 40) || `${user.fullName.split(" ")[0]}'s league`;
   const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -106,6 +125,7 @@ export async function createLeague(
       fixtures: [],
       matchdays: 0,
       startDate: null,
+      deadlineDays: opts.schedule === "daily" && opts.deadlineDays !== null ? Math.min(6, Math.max(0, Math.floor(opts.deadlineDays))) : null,
       createdAt: Date.now(),
     };
     if (await store.setNX(leagueKey(code), JSON.stringify(league), 60 * 60 * 24 * 365)) {
@@ -168,7 +188,40 @@ export async function startLeague(code: string, user: User) {
   l.status = "active";
   l.startDate = londonDate();
   await saveLeague(l);
+  await store.hset(ACTIVE, l.code, "1");
+  await emailLeagueStarted(l, players);
   return l;
+}
+
+async function emailLeagueStarted(l: League, playerIds: string[]) {
+  const url = `${appUrl()}/league/${l.code}`;
+  const users = (await Promise.all(playerIds.map((id) => getUser(id)))).filter(Boolean) as User[];
+  const rule =
+    l.schedule === "live"
+      ? "Every match is open now, so you can play them whenever you like."
+      : `One matchday opens each day at midnight (UK time).${
+          hasDeadline(l)
+            ? ` Each match must be played ${l.deadlineDays === 0 ? "on the day it opens" : `within ${(l.deadlineDays ?? 0) + 1} days of opening`}, or it counts as a loss.`
+            : " You can catch up on missed matches later."
+        }`;
+  await Promise.all(
+    users.map((u) => {
+      const n = l.fixtures.filter((f) => f.home === u.id || f.away === u.id).length;
+      return sendEmail(
+        u.email,
+        `${l.name} has started`,
+        layout({
+          heading: `${l.name} has kicked off ⚔️`,
+          lines: [
+            `Hi ${u.fullName.split(" ")[0]}, the league has started with ${playerIds.length} players. You have ${n} matches, home and away against everyone.`,
+            rule,
+            "Win 3 points, draw 1, lose 0. Your word score counts as goals for.",
+          ],
+          button: { label: "See your fixtures", url },
+        })
+      );
+    })
+  );
 }
 
 export async function endLeague(code: string, user: User) {
@@ -177,6 +230,7 @@ export async function endLeague(code: string, user: User) {
   if (l.ownerId !== user.id) throw new Error("Only the organiser can end the league");
   l.status = "finished";
   await saveLeague(l);
+  await store.hdel(ACTIVE, l.code);
   return l;
 }
 
@@ -194,16 +248,33 @@ export interface MatchState {
   complete: boolean;
   homePts: number;
   awayPts: number;
+  homeForfeit: boolean;
+  awayForfeit: boolean;
+  /** who won: forfeits lose regardless of score; two forfeits are a loss for both */
+  outcome: "home" | "away" | "draw" | "bothLose" | null;
 }
 export function matchState(f: Fixture, results: Record<string, MatchResult>): MatchState {
   const h = results[mkey(f.id, f.home)];
   const a = results[mkey(f.id, f.away)];
+  const complete = !!h?.done && !!a?.done;
+  const hf = !!h?.forfeit;
+  const af = !!a?.forfeit;
+  let outcome: MatchState["outcome"] = null;
+  if (complete) {
+    if (hf && af) outcome = "bothLose";
+    else if (hf) outcome = "away";
+    else if (af) outcome = "home";
+    else outcome = h!.points > a!.points ? "home" : h!.points < a!.points ? "away" : "draw";
+  }
   return {
     homeDone: !!h?.done,
     awayDone: !!a?.done,
-    complete: !!h?.done && !!a?.done,
+    complete,
     homePts: h?.points ?? 0,
     awayPts: a?.points ?? 0,
+    homeForfeit: hf,
+    awayForfeit: af,
+    outcome,
   };
 }
 
@@ -220,9 +291,22 @@ export async function loadLeague(code: string) {
       await saveResult(l.code, fid, uid, r);
     }
   }
+  // forfeit anyone who missed a deadline (players mid-match get to finish within their time limit)
+  if (l.status === "active" && hasDeadline(l)) {
+    for (const f of l.fixtures) {
+      if (!deadlinePassed(l, f)) continue;
+      for (const uid of [f.home, f.away]) {
+        if (results[mkey(f.id, uid)]) continue;
+        const r: MatchResult = { guesses: [], splits: [], solved: false, done: true, timeMs: null, startedAt: 0, breakdown: { ...ZERO }, points: 0, forfeit: true };
+        results[mkey(f.id, uid)] = r;
+        await saveResult(l.code, f.id, uid, r);
+      }
+    }
+  }
   if (l.status === "active" && l.fixtures.length && l.fixtures.every((f) => matchState(f, results).complete)) {
     l.status = "finished";
     await saveLeague(l);
+    await store.hdel(ACTIVE, l.code);
   }
   return { league: l, players, results };
 }
@@ -262,14 +346,16 @@ export function table(l: League, players: Record<string, LPlayer>, results: Reco
       const row = rows[uid];
       if (!row) continue;
       const r = results[mkey(f.id, uid)];
+      const isHome = uid === f.home;
+      const won = s.outcome === (isHome ? "home" : "away");
       row.P++;
       row.GF += gf;
       row.GA += ga;
-      if (gf > ga) {
+      if (won) {
         row.W++;
         row.Pts += WIN;
         row.form.push("W");
-      } else if (gf === ga) {
+      } else if (s.outcome === "draw") {
         row.D++;
         row.Pts += DRAW;
         row.form.push("D");
@@ -300,11 +386,56 @@ function fixtureFor(l: League, fid: string, uid: string) {
   return f;
 }
 
+/** Players with matches open and unplayed, for the daily reminder email. */
+export async function sendDailyReminders() {
+  const codes = Object.keys(await store.hgetall(ACTIVE));
+  const today = londonDate();
+  let sent = 0;
+  for (const code of codes) {
+    const data = await loadLeague(code);
+    if (!data || data.league.status !== "active") {
+      await store.hdel(ACTIVE, code);
+      continue;
+    }
+    const { league: l, players, results } = data;
+    if (l.schedule !== "daily") continue;
+    // only once per league per day, even if the job runs twice
+    if (!(await store.setNX(`reminded:${l.code}:${today}`, "1", 60 * 60 * 36))) continue;
+    for (const uid of Object.keys(players)) {
+      const open = l.fixtures
+        .filter((f) => (f.home === uid || f.away === uid) && unlocked(l, f) && !results[mkey(f.id, uid)])
+        .sort((a, b) => a.md - b.md);
+      if (!open.length) continue;
+      const u = await getUser(uid);
+      if (!u) continue;
+      const lines = open.slice(0, 6).map((f) => {
+        const opp = players[f.home === uid ? f.away : f.home]?.name ?? "opponent";
+        const dl = deadlineDate(l, f);
+        return `Matchday ${f.md} v ${opp}${dl === today ? " (last chance today!)" : dl ? ` (play by ${dl})` : ""}`;
+      });
+      await sendEmail(
+        u.email,
+        `${l.name}: ${open.length === 1 ? "you have a match to play" : `you have ${open.length} matches to play`}`,
+        layout({
+          heading: `Matchday ${Math.min(dayIndex(l) + 1, l.matchdays)} is open`,
+          lines: [`Hi ${u.fullName.split(" ")[0]}, here’s what’s waiting for you in ${l.name}:`, ...lines],
+          button: { label: "Play now", url: `${appUrl()}/league/${l.code}` },
+          footer: "You’re getting this because you’re playing in a daily WordRush league.",
+        })
+      );
+      sent++;
+    }
+  }
+  return { leagues: codes.length, sent };
+}
+
 export async function beginMatch(code: string, fid: string, user: User) {
   const data = await loadLeague(code);
   if (!data) throw new Error("League not found");
   const f = fixtureFor(data.league, fid, user.id);
-  if (!data.results[mkey(f.id, user.id)]) {
+  const existing = data.results[mkey(f.id, user.id)];
+  if (existing?.forfeit) throw new Error("The deadline for this match has passed. It counts as a loss.");
+  if (!existing) {
     const r: MatchResult = { guesses: [], splits: [], solved: false, done: false, timeMs: null, startedAt: Date.now(), breakdown: { ...ZERO }, points: 0 };
     await saveResult(data.league.code, f.id, user.id, r);
   }

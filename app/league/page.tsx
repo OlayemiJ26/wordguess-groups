@@ -18,6 +18,7 @@ export default function LeagueHub() {
   const [minutes, setMinutes] = useState(10);
   const [vowels, setVowels] = useState<number | null>(null);
   const [play, setPlay] = useState(true);
+  const [deadline, setDeadline] = useState<string>("none");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -58,7 +59,7 @@ export default function LeagueHub() {
     setErr("");
     setBusy(true);
     try {
-      const { code } = await api<{ code: string }>("/api/leagues", { name, schedule, timeLimit: minutes * 60, vowels, play });
+      const { code } = await api<{ code: string }>("/api/leagues", { name, schedule, timeLimit: minutes * 60, vowels, play, deadlineDays: schedule === "daily" && deadline !== "none" ? Number(deadline) : null });
       router.push(`/league/${code}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -100,6 +101,21 @@ export default function LeagueHub() {
               ))}
             </div>
           </div>
+          {schedule === "daily" && (
+            <div>
+              <label htmlFor="dl">Missed matches</label>
+              <select id="dl" value={deadline} onChange={(e) => setDeadline(e.target.value)}>
+                <option value="none">No deadline: players can catch up any time</option>
+                <option value="0">Loss if not played on the day it opens</option>
+                <option value="1">Loss if not played within 2 days</option>
+                <option value="2">Loss if not played within 3 days</option>
+                <option value="6">Loss if not played within a week</option>
+              </select>
+              <div className="muted small" style={{ marginTop: 4 }}>
+                With a deadline, a player who doesn’t play in time forfeits: they lose, score 0, and their opponent gets the 3 points. If both miss it, both lose.
+              </div>
+            </div>
+          )}
           <div>
             <label htmlFor="lt">Time limit per match</label>
             <select id="lt" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>

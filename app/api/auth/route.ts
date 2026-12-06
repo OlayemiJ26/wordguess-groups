@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { currentUser, login, logout, publicUser, signup } from "@/lib/auth";
+import { currentUser, login, logout, publicUser, requestReset, resetPassword, signup } from "@/lib/auth";
+import { appUrl } from "@/lib/email";
 import { groupModeAvailable } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -14,11 +15,19 @@ export async function POST(req: Request) {
   try {
     const b = await req.json();
     if (b.action === "signup") {
-      const u = await signup({ fullName: String(b.fullName || ""), email: String(b.email || ""), phone: String(b.phone || ""), password: String(b.password || "") });
+      const u = await signup({ fullName: String(b.fullName || ""), email: String(b.email || ""), phone: String(b.phone || ""), password: String(b.password || "") }, appUrl(req));
       return NextResponse.json({ user: publicUser(u) });
     }
     if (b.action === "login") {
       const u = await login(String(b.email || ""), String(b.password || ""));
+      return NextResponse.json({ user: publicUser(u) });
+    }
+    if (b.action === "forgot") {
+      await requestReset(String(b.email || ""), appUrl(req));
+      return NextResponse.json({ ok: true });
+    }
+    if (b.action === "reset") {
+      const u = await resetPassword(String(b.token || ""), String(b.password || ""));
       return NextResponse.json({ user: publicUser(u) });
     }
     if (b.action === "logout") {

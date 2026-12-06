@@ -146,7 +146,13 @@ export default function HowTo() {
         </li>
         <li>
           <b>On the spot</b> leagues open every match straight away. <b>Daily</b> leagues open one matchday per day at midnight UK
-          time, so each player plays one match a day. Missed matches can still be played later, until the organiser ends the league.
+          time, so each player plays one match a day, and players get a reminder email each morning when they have a match waiting.
+        </li>
+        <li>
+          <b>Deadlines (daily leagues, optional):</b> the organiser chooses what happens to missed matches. With no deadline, a
+          missed match can be played any time until the league ends. With a deadline (same day, 2 days, 3 days or a week), a player
+          who hasn’t played by then <b>forfeits</b> and loses the match, shown as <b>FF</b>. Their opponent gets the 3 points even if
+          they scored 0. If both players miss it, both lose. A match you’ve already started can still be finished within its time limit.
         </li>
         <li>
           Your opponent’s score and guesses stay hidden until you’ve played the match. Everyone can see a match’s letters once both
@@ -162,6 +168,10 @@ export default function HowTo() {
       <p>
         <b>What if I refresh or lose signal?</b> Rejoin with the same link on the same device and you’ll carry on where you left
         off. The clock keeps running.
+      </p>
+      <p>
+        <b>I forgot my password.</b> On the <Link href="/account">sign-in page</Link>, tap <b>Forgot password?</b> and we’ll email
+        you a reset link from noreply@cedarurbandev.com. The link works for 1 hour.
       </p>
       <p>
         <b>Can a letter appear twice?</b> Yes. If you guess a letter more times than it appears, the extra copies show grey.

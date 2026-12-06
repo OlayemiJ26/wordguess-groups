@@ -32,6 +32,11 @@ type MatchData = {
   unlocked: boolean;
   mySide: "home" | "away" | null;
   complete: boolean;
+  outcome: "home" | "away" | "draw" | "bothLose" | null;
+  deadline: string | null;
+  today: string;
+  homeForfeit: boolean;
+  awayForfeit: boolean;
   word: string | null;
   home: Side;
   away: Side;
@@ -164,6 +169,11 @@ export default function MatchPage() {
             <p className="muted" style={{ margin: 0 }}>
               You both get the same word. Whoever scores more points wins the match (3 pts). Equal scores are a draw (1 pt each).
             </p>
+            {m.deadline && (
+              <div className={`badge ${m.deadline === m.today ? "warn" : ""}`}>
+                ⏰ {m.deadline === m.today ? "Last day to play this match!" : `Play by ${new Date(m.deadline + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" })} or it counts as a loss`}
+              </div>
+            )}
             <div className="banner small">{opp.done ? `✅ ${opp.name} has already played. Their score is revealed when you finish.` : `${opp.name} hasn’t played yet.`}</div>
             {!m.unlocked ? (
               <p className="muted">This matchday isn’t open yet.</p>
@@ -199,22 +209,22 @@ export default function MatchPage() {
 
   // ---- result / spectator view ----
   const both = m.complete || m.league.status === "finished";
-  const verdict =
-    me && opp && opp.done
-      ? me.points > opp.points
-        ? "🏆 You won! +3 points"
-        : me.points === opp.points
-          ? "🤝 Draw. +1 point each"
-          : `${opp.name} won this one`
-      : me
-        ? `Waiting for ${opp?.name} to play. You’ll see the result here.`
-        : m.complete
-          ? m.home.points > m.away.points
-            ? `${m.home.name} won`
-            : m.home.points === m.away.points
-              ? "Draw"
-              : `${m.away.name} won`
-          : "This match hasn’t been completed yet.";
+  const mySideKey = m.mySide;
+  const ff = (side: "home" | "away") => (side === "home" ? m.homeForfeit : m.awayForfeit);
+  const nameOf = (side: "home" | "away") => m[side].name;
+  let verdict: string;
+  if (!m.complete) {
+    verdict = me ? (me.done && ff(mySideKey!) ? "You missed the deadline for this match. It counts as a loss." : `Waiting for ${opp?.name} to play. You’ll see the result here.`) : "This match hasn’t been completed yet.";
+  } else if (m.outcome === "bothLose") {
+    verdict = "Neither player played before the deadline. Both lose.";
+  } else if (m.outcome === "draw") {
+    verdict = me ? "🤝 Draw. +1 point each" : "Draw";
+  } else {
+    const winner = m.outcome as "home" | "away";
+    const loser = winner === "home" ? "away" : "home";
+    const byForfeit = ff(loser) ? ` (${nameOf(loser)} missed the deadline)` : "";
+    verdict = me ? (winner === mySideKey ? `🏆 You won! +3 points${byForfeit}` : `${nameOf(winner)} won this one${byForfeit}`) : `${nameOf(winner)} won${byForfeit}`;
+  }
 
   return (
     <div className="stack" style={{ maxWidth: 760, margin: "0 auto" }}>
@@ -242,7 +252,7 @@ export default function MatchPage() {
                 {sd.name}
                 {m.mySide && sd.uid === (m.mySide === "home" ? m.home.uid : m.away.uid) ? " (you)" : ""}
               </b>
-              <span className="badge">{sd.done ? (sd.solved ? `✅ ${formatTime(sd.timeMs ?? 0)}` : "❌ not solved") : sd.started ? "playing" : "not played"}</span>
+              <span className="badge">{(sd.uid === m.home.uid ? m.homeForfeit : m.awayForfeit) ? "⏰ missed deadline" : sd.done ? (sd.solved ? `✅ ${formatTime(sd.timeMs ?? 0)}` : "❌ not solved") : sd.started ? "playing" : "not played"}</span>
             </div>
             {sd.guesses.length ? <MiniGrid guesses={sd.guesses} tiles={sd.tiles} /> : <p className="muted small">{sd.done ? "🔒 Hidden until the match is complete" : "—"}</p>}
             {sd.done && (both || sd.guesses.length > 0) && <BreakdownLine b={sd.breakdown} />}

@@ -207,3 +207,7 @@ input.pin { font-size: 28px; letter-spacing: 8px; text-align: center; font-weigh
 .choice.on { border-color: var(--accent); background: rgba(124, 92, 255, 0.12); }
 .topbar nav a.navuser { color: var(--text); background: var(--panel2); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; }
 .lb-head > span:last-child { white-space: nowrap; }
+.linkbtn { all: unset; cursor: pointer; color: #b6a6ff; margin-top: 6px; display: inline-block; }
+.linkbtn:hover { text-decoration: underline; }
+.badge.ff { background: #5a2a2a; color: #ffb4b4; }
+.badge.warn { background: #5a4a1a; color: #ffd27a; }

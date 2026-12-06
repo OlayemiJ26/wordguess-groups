@@ -38,6 +38,10 @@ type Fx = {
   homeDone: boolean;
   awayDone: boolean;
   complete: boolean;
+  outcome: "home" | "away" | "draw" | "bothLose" | null;
+  homeForfeit: boolean;
+  awayForfeit: boolean;
+  deadline: string | null;
   homePts: number | null;
   awayPts: number | null;
   mine: "home" | "away" | null;
@@ -55,6 +59,8 @@ type LeagueState = {
   status: "open" | "active" | "finished";
   minPlayers: number;
   dayIndex: number;
+  deadlineDays: number | null;
+  today: string;
   matchdays: number;
   players: { uid: string; name: string }[];
   table: TRow[];
@@ -128,7 +134,12 @@ export default function LeaguePage() {
           <h1 style={{ margin: 0 }}>{s.name}</h1>
           <div className="muted small">
             Organised by {s.ownerName} · {s.schedule === "daily" ? "📅 Daily: one matchday a day" : "⚡ On the spot"} ·{" "}
-            {s.timeLimit / 60} min per match · words: {vowelLabel} · code <b>{s.code}</b>
+            {s.timeLimit / 60} min per match · words: {vowelLabel}
+            {s.schedule === "daily" &&
+              (s.deadlineDays === null
+                ? " · no deadline"
+                : ` · ⏰ play ${s.deadlineDays === 0 ? "on the day" : `within ${s.deadlineDays + 1} days`} or lose`)}{" "}
+            · code <b>{s.code}</b>
           </div>
         </div>
         <div className="rowflex">
@@ -329,9 +340,16 @@ export default function LeaguePage() {
                         View
                       </Link>
                     ) : f.unlocked && s.status === "active" ? (
-                      <Link className="btn green sm" href={`/league/${s.code}/match/${f.id}`}>
-                        Play ▶
-                      </Link>
+                      <span className="rowflex" style={{ gap: 6, flexWrap: "nowrap" }}>
+                        {f.deadline && (
+                          <span className={`badge ${f.deadline === s.today ? "warn" : ""}`}>
+                            {f.deadline === s.today ? "last day!" : `by ${fmtDate(f.deadline)}`}
+                          </span>
+                        )}
+                        <Link className="btn green sm" href={`/league/${s.code}/match/${f.id}`}>
+                          Play ▶
+                        </Link>
+                      </span>
                     ) : (
                       <span className="badge">{s.status === "finished" ? "not played" : days === 1 ? "opens tomorrow" : `opens in ${days} days`}</span>
                     )}
@@ -377,13 +395,16 @@ export default function LeaguePage() {
   );
 }
 
+const fmtDate = (d: string) =>
+  new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+
 function FixtureRow({ f, children }: { f: Fx; code: string; children: React.ReactNode }) {
-  const score = (pts: number | null, done: boolean) => (pts !== null ? pts : done ? "✓" : "–");
+  const score = (pts: number | null, done: boolean, ff: boolean) => (ff ? "FF" : pts !== null ? pts : done ? "✓" : "–");
   return (
     <div className={`fixture ${f.mine ? "mine" : ""}`}>
       <span className="h">{f.homeName}</span>
       <span className="score" title={f.complete ? "Final" : "In progress"}>
-        {score(f.homePts, f.homeDone)} : {score(f.awayPts, f.awayDone)}
+        {score(f.homePts, f.homeDone, f.homeForfeit)} : {score(f.awayPts, f.awayDone, f.awayForfeit)}
       </span>
       <span className="a">
         {f.awayName} <span className="muted small">· MD{f.md}</span>

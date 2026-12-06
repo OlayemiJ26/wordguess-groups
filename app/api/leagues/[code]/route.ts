@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getUser, requireUser } from "@/lib/auth";
 import {
   dayIndex,
+  deadlineDate,
+  londonDate,
   endLeague,
   joinLeague,
   loadLeague,
@@ -38,6 +40,8 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       status: l.status,
       minPlayers: MIN_PLAYERS,
       dayIndex: dayIndex(l),
+      deadlineDays: l.deadlineDays ?? null,
+      today: londonDate(),
       matchdays: l.matchdays,
       players: Object.entries(players).map(([uid, p]) => ({ uid, name: p.name })),
       table: table(l, players, results),
@@ -55,6 +59,10 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
           homeDone: s.homeDone,
           awayDone: s.awayDone,
           complete: s.complete,
+          outcome: s.complete ? s.outcome : null,
+          homeForfeit: s.homeForfeit,
+          awayForfeit: s.awayForfeit,
+          deadline: deadlineDate(l, f),
           // Scores show once both have played (a player always sees their own)
           homePts: s.complete || (mineSide === "home" && s.homeDone) ? s.homePts : null,
           awayPts: s.complete || (mineSide === "away" && s.awayDone) ? s.awayPts : null,

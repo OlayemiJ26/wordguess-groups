@@ -24,6 +24,19 @@ A word that isn't solved scores 0.
 1. Import the repo. The framework is pinned to Next.js in `vercel.json`.
 2. In the project's Storage tab, add **Upstash for Redis** and connect it. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
 3. Set Settings → Deployment Protection → Vercel Authentication to **Disabled**, so invite links are public.
+4. Email (Resend, cedarurbandev.com): add these environment variables.
+   - `RESEND_API_KEY`: a Resend API key with sending access for cedarurbandev.com.
+   - `EMAIL_FROM` (optional): defaults to `WordRush <noreply@cedarurbandev.com>`.
+   - `CRON_SECRET`: any long random string. It turns on the daily 7:00 UTC reminder job (`vercel.json` → `/api/cron/daily`).
+   - `APP_URL` (optional): the public site address used in email links. It defaults to the Vercel production domain.
+
+Emails sent:
+- Welcome on sign-up
+- Password reset (link valid for 1 hour)
+- "League has started"
+- Daily match reminders for daily leagues
+
+Daily leagues can also set a deadline. After it passes, a player who hasn't played forfeits: they lose, and their opponent gets 3 points.
 
 Redis needs no schema or migrations. Keys are created as needed:
 - `room:*` keys expire after 24 hours.
