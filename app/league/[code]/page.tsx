@@ -58,6 +58,7 @@ type LeagueState = {
   timeLimit: number;
   vowels: number | null;
   status: "open" | "active" | "finished";
+  endedEarly: boolean;
   minPlayers: number;
   dayIndex: number;
   deadlineDays: number | null;
@@ -187,11 +188,6 @@ function LeaguePage() {
           <button className="btn ghost" onClick={() => setShowAccess(true)}>
             🔑 {s.me.name.split(" ")[0]}
           </button>
-          {s.isOwner && s.status === "active" && (
-            <button className="btn danger" disabled={busy} onClick={() => act("end", {}, "End the league now? The table will be final.")}>
-              End league
-            </button>
-          )}
         </div>
       </div>
 
@@ -229,7 +225,24 @@ function LeaguePage() {
 
       {s.status !== "open" && (
         <>
-          {s.status === "finished" && leader && (
+          {s.status === "finished" && s.isOwner && s.fixtures.some((f) => !f.complete) && (
+            <div className="banner spread">
+              <span>
+                You ended this league{s.fixtures.some((f) => f.complete) ? " before every match was played" : " before any matches were played"}. Reopen it to let
+                everyone carry on. Results so far are kept.
+              </span>
+              <button className="btn green" disabled={busy} onClick={() => act("reopen")}>
+                Reopen league ▶
+              </button>
+            </div>
+          )}
+          {s.status === "finished" && !s.isOwner && s.fixtures.some((f) => !f.complete) && (
+            <div className="banner">
+              The organiser, {s.ownerName}, has ended this league, so matches can’t be played. Ask them to open the league and tap{" "}
+              <b>Reopen league</b> if that was a mistake.
+            </div>
+          )}
+          {s.status === "finished" && leader && s.fixtures.some((f) => f.complete) && (
             <div className="pinbox">
               <div className="label">🏆 Champion</div>
               <div className="pinnum" style={{ fontSize: "clamp(30px,6vw,52px)", letterSpacing: 0 }}>
@@ -419,7 +432,25 @@ function LeaguePage() {
         </>
       )}
 
-      {showAccess &&  <AccessModal s={s} welcome={welcomeParam || justJoined} onClose={() => setShowAccess(false)} onSignOut={load} />}
+      {s.isOwner && s.status === "active" && (
+        <details className="hist" style={{ marginTop: 20 }}>
+          <summary style={{ cursor: "pointer", fontWeight: 700 }}>Organiser controls</summary>
+          <p className="muted small">
+            Ending the league stops all play and makes the table final. You can reopen it afterwards if you change your mind.
+          </p>
+          <button
+            className="btn danger"
+            disabled={busy}
+            onClick={() => {
+              const typed = prompt(`To end "${s.name}" for everyone, type END below.`);
+              if (typed?.trim().toUpperCase() === "END") act("end");
+            }}
+          >
+            End league for everyone
+          </button>
+        </details>
+      )}
+      {showAccess && <AccessModal s={s} welcome={welcomeParam || justJoined} onClose={() => setShowAccess(false)} onSignOut={load} />}
       {target && <LeaguePlayer code={s.code} row={target} onClose={() => setTarget(null)} />}
     </div>
   );

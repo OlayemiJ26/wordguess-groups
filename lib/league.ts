@@ -37,6 +37,7 @@ export interface League {
    */
   deadlineDays: number | null;
   createdAt: number;
+  endedEarly?: boolean; // the organiser ended it before every match was played
 }
 /** Everyone in a league: players, plus the organiser even if they aren't playing. */
 export interface Member {
@@ -305,7 +306,21 @@ export async function startLeague(code: string, uid: string) {
 
 export async function endLeague(code: string, uid: string) {
   const l = await ownerLeague(code, uid, "end the league");
+  if (l.status !== "active") throw new Error("Only a running league can be ended");
   l.status = "finished";
+  l.endedEarly = true;
+  await saveLeague(l);
+  return l;
+}
+
+/** Undo "End league": everything played so far is kept and unplayed matches can be played again. */
+export async function reopenLeague(code: string, uid: string) {
+  const l = await ownerLeague(code, uid, "reopen the league");
+  if (l.status !== "finished" || !l.fixtures.length) throw new Error("This league isn’t ended");
+  const results = await getResults(l.code);
+  if (l.fixtures.every((f) => matchState(f, results).complete)) throw new Error("Every match has been played, so there’s nothing to reopen");
+  l.status = "active";
+  l.endedEarly = false;
   await saveLeague(l);
   return l;
 }

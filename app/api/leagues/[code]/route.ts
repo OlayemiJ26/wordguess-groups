@@ -4,6 +4,7 @@ import {
   dayIndex,
   deadlineDate,
   endLeague,
+  reopenLeague,
   joinLeague,
   loadLeague,
   londonDate,
@@ -42,6 +43,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       timeLimit: l.timeLimit,
       vowels: l.vowels,
       status: l.status,
+      endedEarly: !!l.endedEarly,
       minPlayers: MIN_PLAYERS,
       deadlineDays: l.deadlineDays ?? null,
       // names only, so people can pick themselves when signing back in
@@ -116,6 +118,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const me = await requireMember(code);
     if (b.action === "start") await startLeague(code, me.uid);
     else if (b.action === "end") await endLeague(code, me.uid);
+    else if (b.action === "reopen") await reopenLeague(code, me.uid);
     else if (b.action === "remove") await removePlayer(code, me.uid, String(b.uid));
     else return NextResponse.json({ error: "Unknown action" }, { status: 400 });
     return NextResponse.json({ ok: true });
