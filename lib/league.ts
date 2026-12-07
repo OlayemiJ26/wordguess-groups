@@ -492,11 +492,14 @@ export function sideView(f: Fixture, r: MatchResult | undefined, show: boolean) 
     started: !!r,
     done: !!r?.done,
     startedAt: r?.startedAt ?? 0,
-    // Scores stay hidden with the letters, so an opponent can't see your score before they play
-    solved: show ? !!r?.solved : false,
-    timeMs: show ? r?.timeMs ?? null : null,
-    points: show ? r?.points ?? 0 : 0,
-    breakdown: show ? r?.breakdown ?? null : null,
+    // Points are public as soon as a player finishes; only the letters (and the word) stay hidden
+    // until both players have finished, so nobody gets clues.
+    solved: r?.done ? !!r.solved : false,
+    timeMs: r?.done ? r.timeMs ?? null : null,
+    points: r?.done ? r.points : 0,
+    breakdown: r?.done ? r.breakdown : null,
+    forfeit: !!r?.forfeit,
+    lettersHidden: !!r?.done && !show,
     splits: show ? r?.splits ?? [] : [],
     guesses: show ? r?.guesses ?? [] : [],
     tiles: (show ? r?.guesses ?? [] : []).map((g) => evaluate(g, f.word)) as Tile[][],

@@ -25,7 +25,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ code: stri
           md: f.md,
           opponent: players[oppId]?.name ?? "Removed player",
           complete: s.complete,
-          myPts: visible ? (f.home === uid ? s.homePts : s.awayPts) : null,
+          myPts: f.home === uid ? s.homePts : s.awayPts,
           oppPts: s.complete ? (f.home === uid ? s.awayPts : s.homePts) : null,
           word: visible ? f.word : null,
           hidden: !visible,

@@ -20,6 +20,8 @@ type Side = {
   timeMs: number | null;
   points: number;
   breakdown: { solve: number; speed: number; attempts: number; total: number } | null;
+  forfeit: boolean;
+  lettersHidden: boolean;
   splits: number[];
   guesses: string[];
   tiles: Tile[][];
@@ -171,7 +173,11 @@ export default function MatchPage() {
                 ⏰ {m.deadline === m.today ? "Last day to play this match!" : `Play by ${new Date(m.deadline + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" })} or it counts as a loss`}
               </div>
             )}
-            <div className="banner small">{opp.done ? `✅ ${opp.name} has already played. Their score is revealed when you finish.` : `${opp.name} hasn’t played yet.`}</div>
+            <div className="banner small">
+              {opp.done
+                ? `✅ ${opp.name} has played and scored ${opp.points} points${opp.forfeit ? " (missed the deadline)" : ""}. Their guesses stay hidden until you’ve played.`
+                : `${opp.name} hasn’t played yet.`}
+            </div>
             {!m.unlocked ? (
               <p className="muted">This matchday isn’t open yet.</p>
             ) : m.league.status !== "active" ? (
@@ -205,7 +211,6 @@ export default function MatchPage() {
   }
 
   // ---- result / spectator view ----
-  const both = m.complete || m.league.status === "finished";
   const mySideKey = m.mySide;
   const ff = (side: "home" | "away") => (side === "home" ? m.homeForfeit : m.awayForfeit);
   const nameOf = (side: "home" | "away") => m[side].name;
@@ -234,7 +239,7 @@ export default function MatchPage() {
           </>
         )}
         <div className="score" style={{ fontSize: 28, fontWeight: 900 }}>
-          {m.home.done && (both || m.mySide) ? m.home.points : "–"} : {m.away.done && (both || m.mySide) ? m.away.points : "–"}
+          {m.home.done ? m.home.points : "–"} : {m.away.done ? m.away.points : "–"}
         </div>
         <div>
           <b>{verdict}</b>
@@ -251,8 +256,12 @@ export default function MatchPage() {
               </b>
               <span className="badge">{(sd.uid === m.home.uid ? m.homeForfeit : m.awayForfeit) ? "⏰ missed deadline" : sd.done ? (sd.solved ? `✅ ${formatTime(sd.timeMs ?? 0)}` : "❌ not solved") : sd.started ? "playing" : "not played"}</span>
             </div>
-            {sd.guesses.length ? <MiniGrid guesses={sd.guesses} tiles={sd.tiles} /> : <p className="muted small">{sd.done ? "🔒 Hidden until the match is complete" : "—"}</p>}
-            {sd.done && (both || sd.guesses.length > 0) && <BreakdownLine b={sd.breakdown} />}
+            {sd.guesses.length ? (
+              <MiniGrid guesses={sd.guesses} tiles={sd.tiles} />
+            ) : (
+              <p className="muted small">{sd.lettersHidden ? "🔒 Guesses hidden until both players have played" : sd.done ? "—" : "Not played yet"}</p>
+            )}
+            {sd.done && <BreakdownLine b={sd.breakdown} />}
           </div>
         ))}
       </div>

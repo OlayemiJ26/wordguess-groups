@@ -82,9 +82,9 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
           homeForfeit: s.homeForfeit,
           awayForfeit: s.awayForfeit,
           deadline: deadlineDate(l, f),
-          // Scores show once both have played (a player always sees their own)
-          homePts: s.complete || (mineSide === "home" && s.homeDone) ? s.homePts : null,
-          awayPts: s.complete || (mineSide === "away" && s.awayDone) ? s.awayPts : null,
+          // Each player's points show as soon as they've played; the letters stay hidden until the match is complete
+          homePts: s.homeDone ? s.homePts : null,
+          awayPts: s.awayDone ? s.awayPts : null,
           mine: mineSide,
         };
       }),

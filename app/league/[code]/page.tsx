@@ -503,7 +503,7 @@ function LeaguePlayer({ code, row, onClose }: { code: string; row: TRow; onClose
                 </span>
               </div>
               {i.hidden ? (
-                <p className="muted small">🔒 Letters are hidden until the opponent has played this match.</p>
+                <p className="muted small">🔒 Guesses are hidden until the opponent has played this match.</p>
               ) : (
                 <MiniGrid guesses={i.guesses} tiles={i.tiles} />
               )}
