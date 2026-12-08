@@ -18,7 +18,7 @@ export default function HowTo() {
       <h1>How to play</h1>
       <p className="muted">
         Jump to: <a href="#basics">The basics</a> · <a href="#modes">Game modes</a> · <a href="#scoring">Scoring</a> ·{" "}
-        <a href="#league">H2H league</a> · <a href="#faq">FAQ</a>
+        <a href="#league">H2H league</a> · <a href="#notifications">Notifications</a> · <a href="#faq">FAQ</a>
       </p>
 
       <h2 id="basics">The basics</h2>
@@ -161,6 +161,32 @@ export default function HowTo() {
         </li>
         <li>The organiser can end the league early. Matches that weren’t completed don’t count.</li>
       </ul>
+
+      <h2 id="notifications">🔔 Notifications</h2>
+      <p>
+        Tap <b>🔔 Notify me</b> in a group game or league and choose <b>Allow</b>. You’ll get a notification on your phone or computer
+        even when WordRush isn’t open:
+      </p>
+      <ul>
+        <li>
+          <b>Group games:</b> when the host starts the game, when each round starts, when a round ends (with the word and your rank),
+          and the final result.
+        </li>
+        <li>
+          <b>Leagues:</b> when the league kicks off, when your opponent has played your match (with their score, never their guesses),
+          your match result, the morning a new matchday opens (daily leagues), on a match’s last day before the deadline, and if
+          the league is ended or reopened.
+        </li>
+      </ul>
+      <p>
+        <b>iPhone and iPad:</b> Apple only allows website notifications once the site is on your Home Screen. In Safari, tap{" "}
+        <b>Share → Add to Home Screen</b>, open WordRush from the Home Screen, sign in to your league with your name and PIN, then tap{" "}
+        <b>🔔 Notify me</b>. This needs iOS 16.4 or later. Android phones and computers work straight from the browser.
+      </p>
+      <p>
+        To stop notifications for a game, tap <b>🔔 On</b>. To stop them completely, turn notifications off for WordRush in your phone
+        or browser settings.
+      </p>
 
       <h2 id="faq">FAQ</h2>
       <p>

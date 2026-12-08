@@ -1,6 +1,8 @@
 import { store } from "./store";
 import { evaluate, isValidWord, pickWords, Tile } from "./words";
 import { Breakdown, scoreWord, ZERO } from "./scoring";
+import { after } from "next/server";
+import { notify, notifyEach, once } from "./push";
 
 export const MAX_ATTEMPTS = 6;
 export const MAX_TIME_SEC = 600; // 10 minutes per word, max
@@ -150,6 +152,7 @@ export async function settle(room: Room, players: Record<string, Player>, result
     if (timeUp || allDone) {
       room.status = room.round + 1 >= room.rounds ? "finished" : "reveal";
       await saveRoom(room);
+      announce(room);
     }
     return room;
   }
@@ -166,6 +169,7 @@ export async function settle(room: Room, players: Record<string, Player>, result
   if (ids.length > 0 && ids.every((id) => paceRound(room, results, id) >= room.rounds)) {
     room.status = "finished";
     await saveRoom(room);
+    announce(room);
   }
   return room;
 }
@@ -196,7 +200,58 @@ export async function hostAction(pin: string, hostKey: string, action: "start" |
     room.status = "finished";
   } else return room;
   await saveRoom(room);
+  announce(room);
   return room;
+}
+
+/**
+ * Push notifications for game events. Runs after the response is sent, and only once per event,
+ * even if two requests notice the same change.
+ */
+function announce(room: Room) {
+  const scope = { kind: "room" as const, id: room.pin };
+  const url = `/room/${room.pin}`;
+  const tag = `room-${room.pin}`;
+  const r = room.round + 1;
+  const run = async () => {
+    if (room.status === "playing" && room.round === 0) {
+      await notify(scope, "all", {
+        title: "🎮 The game has started!",
+        body: room.mode === "pace" ? `${room.rounds} words, at your own pace. Tap to start your first word.` : `Round 1 of ${room.rounds} is live. Go!`,
+        url,
+        tag,
+      });
+    } else if (room.status === "playing") {
+      await notify(scope, "all", { title: `▶️ Round ${r} of ${room.rounds} has started`, body: "Tap to play. The clock is running!", url, tag });
+    } else if (room.status === "reveal" || room.status === "finished") {
+      const [players, results] = await Promise.all([getPlayers(room.pin), getResults(room.pin)]);
+      const board = leaderboard(players, results);
+      const notes: Record<string, { title: string; body: string; url: string; tag: string }> = {};
+      board.forEach((row, i) => {
+        notes[row.pid] =
+          room.status === "finished"
+            ? {
+                title: board[0]?.points ? `🏆 ${board[0].name} wins!` : "🏁 Game over",
+                body: `You finished #${i + 1} of ${board.length} with ${row.points} points. Tap for the final leaderboard.`,
+                url,
+                tag,
+              }
+            : {
+                title: `⏱ Round ${r} is over`,
+                body: `The word was ${room.words[room.round].toUpperCase()}. You’re #${i + 1} of ${board.length} with ${row.points} points.`,
+                url,
+                tag,
+              };
+      });
+      await notifyEach(scope, notes);
+    }
+  };
+  const key = `room:${room.pin}:${room.status}:${room.round}`;
+  try {
+    after(() => once(key, run));
+  } catch {
+    void once(key, run); // outside a request (tests)
+  }
 }
 
 /** Own-pace mode: start the clock on this player's next word. */

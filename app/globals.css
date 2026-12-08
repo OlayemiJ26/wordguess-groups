@@ -212,3 +212,4 @@ input.pin { font-size: 28px; letter-spacing: 8px; text-align: center; font-weigh
 .badge.ff { background: #5a2a2a; color: #ffb4b4; }
 .badge.warn { background: #5a4a1a; color: #ffd27a; }
 .linkbtn.center { display: block; margin: 0 auto; }
+.modal > .spread { flex-wrap: nowrap; align-items: flex-start; }

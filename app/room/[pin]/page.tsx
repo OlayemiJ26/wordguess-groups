@@ -8,6 +8,7 @@ import { Meaning } from "@/components/Meaning";
 import { Leaderboard, Podium } from "@/components/Leaderboard";
 import { Countdown } from "@/components/Countdown";
 import { BreakdownLine } from "@/components/Modal";
+import { NotifyButton } from "@/components/NotifyButton";
 import { api, storage } from "@/lib/client";
 import { HistItem, useRoom } from "@/lib/useRoom";
 import { formatTime, isValidWord, Tile } from "@/lib/words";
@@ -148,6 +149,10 @@ export default function PlayerRoom() {
             How to play & scoring
           </Link>
         </div>
+        <div className="card stack" style={{ alignItems: "center", gap: 6 }}>
+          <NotifyButton scope={{ kind: "room", pin, pid: pid! }} />
+          <span className="muted small">Switch apps while you wait and we’ll ping you the moment it starts.</span>
+        </div>
         <div className="card">
           <h3>
             {state.playerCount} player{state.playerCount === 1 ? "" : "s"} in the lobby
@@ -205,6 +210,11 @@ export default function PlayerRoom() {
         </div>
         {lb({ defaultOpen: true })}
         <p className="center muted">Waiting for the host to start the next round…</p>
+        {pid && (
+          <div className="center">
+            <NotifyButton scope={{ kind: "room", pin, pid }} label="Notify me when the next round starts" />
+          </div>
+        )}
       </div>
     );
 
@@ -216,6 +226,11 @@ export default function PlayerRoom() {
     <div className="game">
       {toast && <div className="toast">{toast}</div>}
       <div className="topstrip">{lb()}</div>
+      {pid && (
+        <div className="topstrip" style={{ display: "flex", justifyContent: "flex-end", marginTop: -6 }}>
+          <NotifyButton scope={{ kind: "room", pin, pid }} compact />
+        </div>
+      )}
 
       {allDone ? (
         <div className="stack" style={{ width: "100%", maxWidth: 560 }}>

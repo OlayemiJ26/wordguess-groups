@@ -35,3 +35,10 @@ npm install
 npm run dev
 ```
 Without Redis env vars, data is kept in memory. `WR_TEST_WORDS=crane,lymph,...` fixes the word order for local testing only. Never set it on Vercel.
+
+## Notifications (web push)
+- Players turn them on with 🔔 in group games and leagues. A service worker (`public/sw.js`) shows them.
+- Keys are generated automatically on first use and stored in Redis under `push:vapid`. To use your own, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`.
+- Device subscriptions are stored in `push:room:<pin>` (they expire after 24 hours) and `push:league:<code>`.
+- Vercel Cron calls `/api/cron/daily` at 07:00 UTC to send each daily league's morning "matchday open" and last-day notices, once per day. Setting `CRON_SECRET` is optional and locks the endpoint.
+- iPhone and iPad need the site added to the Home Screen first (iOS 16.4+).

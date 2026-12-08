@@ -5,6 +5,8 @@ import Link from "next/link";
 export const metadata: Metadata = {
   title: "WordRush — five-letter word race",
   description: "Guess the five-letter word in six tries, solo or racing friends in a group with a PIN.",
+  appleWebApp: { capable: true, title: "WordRush", statusBarStyle: "black-translucent" },
+  icons: { icon: "/icon-192.png", apple: "/apple-touch-icon.png" },
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, themeColor: "#0f1420" };
 

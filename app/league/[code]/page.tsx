@@ -9,6 +9,7 @@ import { formatTime, Tile, VOWEL_OPTIONS } from "@/lib/words";
 import { MiniGrid } from "@/components/Board";
 import { BreakdownLine, Modal } from "@/components/Modal";
 import { medal } from "@/components/Leaderboard";
+import { NotifyButton } from "@/components/NotifyButton";
 
 type TRow = {
   uid: string;
@@ -188,6 +189,7 @@ function LeaguePage() {
           <button className="btn ghost" onClick={() => setShowAccess(true)}>
             🔑 {s.me.name.split(" ")[0]}
           </button>
+          {s.isPlayer && s.status !== "finished" && <NotifyButton scope={{ kind: "league", code: s.code }} compact />}
         </div>
       </div>
 
@@ -692,6 +694,15 @@ function AccessModal({ s, welcome, onClose, onSignOut }: { s: LeagueState; welco
             </div>
           </div>
         </div>
+        {s.me!.playing && s.status !== "finished" && (
+          <div className="hist stack" style={{ gap: 6 }}>
+            <b>Never miss your turn</b>
+            <span className="muted small">Get a notification when your opponent has played, when results are in and when a new matchday opens.</span>
+            <div>
+              <NotifyButton scope={{ kind: "league", code: s.code }} />
+            </div>
+          </div>
+        )}
         <p className="small" style={{ margin: 0 }}>
           This device will remember you. To play on another phone or computer, open the league and sign in with your name and
           PIN, or use your personal link below. <b>Don’t share your personal link or PIN.</b> Anyone with them can play as you.

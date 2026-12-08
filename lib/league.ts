@@ -4,6 +4,8 @@ import { store } from "./store";
 import { evaluate, isValidWord, pickWords, Tile } from "./words";
 import { Breakdown, scoreWord, ZERO } from "./scoring";
 import { MAX_ATTEMPTS, MAX_TIME_SEC } from "./game";
+import { after } from "next/server";
+import { notify, notifyEach, once, Note } from "./push";
 
 export const MIN_PLAYERS = 4;
 export const WIN = 3;
@@ -67,6 +69,7 @@ const failKey = (c: string, uid: string) => `lfail:${c}:${uid}`;
 const mkey = (fid: string, uid: string) => `${fid}:${uid}`;
 const cookieName = (c: string) => `wrl_${c}`;
 const YEAR = 60 * 60 * 24 * 365;
+const DAILY = "leagues:daily"; // running daily leagues, for the morning "your match is open" notification
 
 export const londonDate = (t = Date.now()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(t));
@@ -301,6 +304,8 @@ export async function startLeague(code: string, uid: string) {
   l.status = "active";
   l.startDate = londonDate();
   await saveLeague(l);
+  if (l.schedule === "daily") await store.hset(DAILY, l.code, "1");
+  later(`league:${l.code}:started`, () => announceStart(l));
   return l;
 }
 
@@ -310,6 +315,8 @@ export async function endLeague(code: string, uid: string) {
   l.status = "finished";
   l.endedEarly = true;
   await saveLeague(l);
+  await store.hdel(DAILY, l.code);
+  later(`league:${l.code}:ended:${Date.now()}`, () => announceFinish(l, true));
   return l;
 }
 
@@ -322,6 +329,15 @@ export async function reopenLeague(code: string, uid: string) {
   l.status = "active";
   l.endedEarly = false;
   await saveLeague(l);
+  if (l.schedule === "daily") await store.hset(DAILY, l.code, "1");
+  later(`league:${l.code}:reopened:${Date.now()}`, () =>
+    notify({ kind: "league", id: l.code }, "all", {
+      title: `▶️ ${l.name} is back on`,
+      body: "The organiser reopened the league. Your unplayed matches are open again.",
+      url: `/league/${l.code}`,
+      tag: `league-${l.code}`,
+    })
+  );
   return l;
 }
 
@@ -375,6 +391,7 @@ export async function loadLeague(code: string) {
     }
   }
   // forfeit anyone who missed a deadline (players mid-match get to finish within their time limit)
+  const forfeited = new Set<string>();
   if (l.status === "active" && hasDeadline(l)) {
     for (const f of l.fixtures) {
       if (!deadlinePassed(l, f)) continue;
@@ -383,12 +400,21 @@ export async function loadLeague(code: string) {
         const r: MatchResult = { guesses: [], splits: [], solved: false, done: true, timeMs: null, startedAt: 0, breakdown: { ...ZERO }, points: 0, forfeit: true };
         results[mkey(f.id, uid)] = r;
         await saveResult(l.code, f.id, uid, r);
+        forfeited.add(f.id);
       }
     }
+  }
+  for (const fid of forfeited) {
+    const f = l.fixtures.find((x) => x.id === fid)!;
+    const snapshot = { ...results };
+    later(`league:${l.code}:result:${fid}`, () => announceResult(l, f, snapshot, members));
   }
   if (l.status === "active" && l.fixtures.length && l.fixtures.every((f) => matchState(f, results).complete)) {
     l.status = "finished";
     await saveLeague(l);
+    await store.hdel(DAILY, l.code);
+    const snapshot = { ...results };
+    later(`league:${l.code}:finished`, () => announceFinish(l, false, snapshot, members));
   }
   return { league: l, members, players: playersOf(members), results };
 }
@@ -499,6 +525,22 @@ export async function guessMatch(code: string, fid: string, uid: string, guessRa
   r.breakdown = scoreWord(r.solved, r.guesses.length, r.timeMs, l.timeLimit * 1000);
   r.points = r.breakdown.total;
   await saveResult(l.code, f.id, uid, r);
+  if (r.done) {
+    const results = { ...data.results, [mkey(f.id, uid)]: r };
+    const oppId = f.home === uid ? f.away : f.home;
+    if (results[mkey(f.id, oppId)]?.done) {
+      later(`league:${l.code}:result:${f.id}`, () => announceResult(l, f, results, data.members));
+    } else {
+      later(`league:${l.code}:yourturn:${f.id}`, () =>
+        notify({ kind: "league", id: l.code }, [oppId], {
+          title: `🎯 ${data.members[uid]?.name ?? "Your opponent"} has played`,
+          body: `They scored ${r.points} points in your matchday ${f.md} match. Your turn to beat it!`,
+          url: `/league/${l.code}/match/${f.id}`,
+          tag: `match-${l.code}-${f.id}`,
+        })
+      );
+    }
+  }
   return { invalid: false as const };
 }
 
@@ -522,3 +564,135 @@ export function sideView(f: Fixture, r: MatchResult | undefined, show: boolean) 
 }
 
 export { mkey };
+
+// ---------- notifications ----------
+
+/** Runs after the response is sent, once per key. */
+function later(key: string, fn: () => Promise<unknown>) {
+  try {
+    after(() => once(key, fn));
+  } catch {
+    void once(key, fn); // outside a request (tests)
+  }
+}
+
+const first = (n: string) => n.split(" ")[0];
+
+async function announceStart(l: League) {
+  const members = await getMembers(l.code);
+  const notes: Record<string, Note> = {};
+  for (const [uid, m] of Object.entries(members)) {
+    const mine = l.fixtures.filter((f) => f.home === uid || f.away === uid).sort((a, b) => a.md - b.md);
+    if (!mine.length) continue;
+    const f = mine[0];
+    const opp = members[f.home === uid ? f.away : f.home]?.name ?? "your opponent";
+    notes[uid] = {
+      title: `⚔️ ${l.name} has kicked off!`,
+      body:
+        l.schedule === "live"
+          ? `All ${mine.length} of your matches are open. First up: you v ${opp}.`
+          : `Matchday 1 is open: you v ${opp}. One match a day from now on.`,
+      url: `/league/${l.code}`,
+      tag: `league-${l.code}`,
+    };
+  }
+  await notifyEach({ kind: "league", id: l.code }, notes);
+}
+
+async function announceResult(l: League, f: Fixture, results: Record<string, MatchResult>, members: Record<string, Member>) {
+  const s = matchState(f, results);
+  if (!s.complete) return;
+  const url = `/league/${l.code}/match/${f.id}`;
+  const tag = `match-${l.code}-${f.id}`;
+  const notes: Record<string, Note> = {};
+  for (const side of ["home", "away"] as const) {
+    const uid = f[side];
+    const other = side === "home" ? "away" : "home";
+    const opp = first(members[f[other]]?.name ?? "your opponent");
+    const mine = side === "home" ? s.homePts : s.awayPts;
+    const theirs = side === "home" ? s.awayPts : s.homePts;
+    const myFF = side === "home" ? s.homeForfeit : s.awayForfeit;
+    const theirFF = side === "home" ? s.awayForfeit : s.homeForfeit;
+    let title: string;
+    let body: string;
+    if (myFF && theirFF) {
+      title = `⏰ Matchday ${f.md} v ${opp}: both missed`;
+      body = "Neither of you played before the deadline, so it’s a loss for both.";
+    } else if (myFF) {
+      title = `⏰ You missed matchday ${f.md}`;
+      body = `The deadline passed, so your match v ${opp} counts as a loss.`;
+    } else if (theirFF) {
+      title = `🏆 You win matchday ${f.md}! +3`;
+      body = `${opp} missed the deadline, so the match is yours.`;
+    } else if (s.outcome === side) {
+      title = `🏆 You beat ${opp}! +3`;
+      body = `Matchday ${f.md}: ${mine}–${theirs}. Tap to compare guesses.`;
+    } else if (s.outcome === "draw") {
+      title = `🤝 Draw with ${opp}. +1`;
+      body = `Matchday ${f.md}: ${mine}–${theirs}. Tap to compare guesses.`;
+    } else {
+      title = `${opp} won matchday ${f.md}`;
+      body = `${theirs}–${mine}. Tap to see how they did it.`;
+    }
+    notes[uid] = { title, body, url, tag };
+  }
+  await notifyEach({ kind: "league", id: l.code }, notes);
+}
+
+async function announceFinish(l: League, early: boolean, results?: Record<string, MatchResult>, members?: Record<string, Member>) {
+  const m = members ?? (await getMembers(l.code));
+  const r = results ?? (await getResults(l.code));
+  const rows = table(l, playersOf(m), r);
+  const champ = rows[0];
+  const notes: Record<string, Note> = {};
+  for (const uid of Object.keys(m)) {
+    const pos = rows.findIndex((x) => x.uid === uid) + 1;
+    notes[uid] = {
+      title: early ? `🏁 ${l.name} has been ended` : `🏆 ${l.name} is over: ${champ?.name ?? "?"} is champion!`,
+      body: pos ? `You finished #${pos} of ${rows.length} with ${rows[pos - 1].Pts} points. Tap for the final table.` : "Tap for the final table.",
+      url: `/league/${l.code}`,
+      tag: `league-${l.code}`,
+    };
+  }
+  await notifyEach({ kind: "league", id: l.code }, notes);
+}
+
+/** Morning job for daily leagues: tells each player about today's match and any last-day deadlines. */
+export async function sendDailyNotifications() {
+  const codes = Object.keys(await store.hgetall(DAILY));
+  const today = londonDate();
+  let leagues = 0;
+  for (const code of codes) {
+    const data = await loadLeague(code);
+    if (!data || data.league.status !== "active" || data.league.schedule !== "daily") {
+      await store.hdel(DAILY, code);
+      continue;
+    }
+    const { league: l, members, results } = data;
+    await once(`league:${l.code}:daily:${today}`, async () => {
+      leagues++;
+      const notes: Record<string, Note> = {};
+      for (const uid of Object.keys(playersOf(members))) {
+        const open = l.fixtures
+          .filter((f) => (f.home === uid || f.away === uid) && unlocked(l, f) && !results[mkey(f.id, uid)])
+          .sort((a, b) => a.md - b.md);
+        if (!open.length) continue;
+        const todayFx = open.find((f) => f.md - 1 === dayIndex(l));
+        const lastDay = open.filter((f) => deadlineDate(l, f) === today);
+        const f = todayFx ?? open[0];
+        const opp = first(members[f.home === uid ? f.away : f.home]?.name ?? "your opponent");
+        notes[uid] = {
+          title: lastDay.length ? `⏰ Last day to play ${lastDay.length > 1 ? `${lastDay.length} matches` : "your match"}!` : `📅 Matchday ${f.md} is open`,
+          body:
+            (todayFx ? `Today: you v ${opp}.` : `You v ${opp} is waiting.`) +
+            (open.length > 1 ? ` You have ${open.length} matches to play.` : "") +
+            (lastDay.length ? " Play today or it counts as a loss." : ""),
+          url: `/league/${l.code}/match/${f.id}`,
+          tag: `league-${l.code}`,
+        };
+      }
+      await notifyEach({ kind: "league", id: l.code }, notes);
+    });
+  }
+  return { leagues };
+}
