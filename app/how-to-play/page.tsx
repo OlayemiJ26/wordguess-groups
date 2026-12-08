@@ -173,7 +173,8 @@ export default function HowTo() {
           and the final result.
         </li>
         <li>
-          <b>Leagues:</b> when the league kicks off, when your opponent has played your match (with their score, never their guesses),
+          <b>Leagues:</b> when the league kicks off, when your opponent has played your match (with their score, never their guesses), a
+          reminder every 6 hours until you play it,
           your match result, the morning a new matchday opens (daily leagues), on a match’s last day before the deadline, and if
           the league is ended or reopened.
         </li>

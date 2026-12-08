@@ -16,6 +16,8 @@ export interface Store {
   hget(key: string, field: string): Promise<string | null>;
   hgetall(key: string): Promise<Record<string, string>>;
   lpush(key: string, value: string): Promise<void>;
+  /** All keys matching a glob pattern (e.g. "league:*"). */
+  scan(match: string): Promise<string[]>;
 }
 
 /** Upstash returns HGETALL as a flat [field, value, ...] array when automaticDeserialization is off. */
@@ -80,6 +82,17 @@ function redisStore(): Store {
     },
     hget: async (k, f) => ((await r.hget<string>(k, f)) ?? null),
     hgetall: async (k) => normalizeHash(await r.hgetall(k)),
+    scan: async (match) => {
+      const keys: string[] = [];
+      let cursor: string | number = 0;
+      for (let i = 0; i < 200; i++) {
+        const [next, batch] = (await r.scan(cursor, { match, count: 500 })) as [string | number, string[]];
+        keys.push(...batch);
+        cursor = next;
+        if (String(cursor) === "0") break;
+      }
+      return [...new Set(keys)];
+    },
     lpush: async (k, v) => {
       await r.lpush(k, v);
       await r.ltrim(k, 0, 9999);
@@ -109,6 +122,10 @@ function memoryStore(): Store {
     hget: async (k, f) => m.h.get(k)?.get(f) ?? null,
     // Locally we mimic Upstash's flat-array reply so the same parsing path is exercised.
     hgetall: async (k) => normalizeHash([...(m.h.get(k) ?? [])].flat()),
+    scan: async (match) => {
+      const re = new RegExp("^" + match.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+      return [...m.kv.keys(), ...m.h.keys()].filter((k) => re.test(k));
+    },
     lpush: async (k, v) => {
       if (!m.l.has(k)) m.l.set(k, []);
       m.l.get(k)!.unshift(v);

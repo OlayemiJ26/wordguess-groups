@@ -59,6 +59,7 @@ export interface MatchResult {
   breakdown: Breakdown;
   points: number;
   forfeit?: boolean;
+  doneAt?: number; // when the player finished (for "your opponent is waiting" reminders)
 }
 
 const leagueKey = (c: string) => `league:${c}`;
@@ -69,7 +70,6 @@ const failKey = (c: string, uid: string) => `lfail:${c}:${uid}`;
 const mkey = (fid: string, uid: string) => `${fid}:${uid}`;
 const cookieName = (c: string) => `wrl_${c}`;
 const YEAR = 60 * 60 * 24 * 365;
-const DAILY = "leagues:daily"; // running daily leagues, for the morning "your match is open" notification
 
 export const londonDate = (t = Date.now()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(t));
@@ -304,7 +304,6 @@ export async function startLeague(code: string, uid: string) {
   l.status = "active";
   l.startDate = londonDate();
   await saveLeague(l);
-  if (l.schedule === "daily") await store.hset(DAILY, l.code, "1");
   later(`league:${l.code}:started`, () => announceStart(l));
   return l;
 }
@@ -315,7 +314,6 @@ export async function endLeague(code: string, uid: string) {
   l.status = "finished";
   l.endedEarly = true;
   await saveLeague(l);
-  await store.hdel(DAILY, l.code);
   later(`league:${l.code}:ended:${Date.now()}`, () => announceFinish(l, true));
   return l;
 }
@@ -329,7 +327,6 @@ export async function reopenLeague(code: string, uid: string) {
   l.status = "active";
   l.endedEarly = false;
   await saveLeague(l);
-  if (l.schedule === "daily") await store.hset(DAILY, l.code, "1");
   later(`league:${l.code}:reopened:${Date.now()}`, () =>
     notify({ kind: "league", id: l.code }, "all", {
       title: `▶️ ${l.name} is back on`,
@@ -386,6 +383,7 @@ export async function loadLeague(code: string) {
   for (const [k, r] of Object.entries(results)) {
     if (!r.done && r.startedAt && now >= r.startedAt + l.timeLimit * 1000) {
       r.done = true;
+      r.doneAt = r.startedAt + l.timeLimit * 1000;
       const [fid, uid] = k.split(":");
       await saveResult(l.code, fid, uid, r);
     }
@@ -412,7 +410,6 @@ export async function loadLeague(code: string) {
   if (l.status === "active" && l.fixtures.length && l.fixtures.every((f) => matchState(f, results).complete)) {
     l.status = "finished";
     await saveLeague(l);
-    await store.hdel(DAILY, l.code);
     const snapshot = { ...results };
     later(`league:${l.code}:finished`, () => announceFinish(l, false, snapshot, members));
   }
@@ -524,6 +521,7 @@ export async function guessMatch(code: string, fid: string, uid: string, guessRa
   } else if (r.guesses.length >= MAX_ATTEMPTS) r.done = true;
   r.breakdown = scoreWord(r.solved, r.guesses.length, r.timeMs, l.timeLimit * 1000);
   r.points = r.breakdown.total;
+  if (r.done) r.doneAt = Date.now();
   await saveResult(l.code, f.id, uid, r);
   if (r.done) {
     const results = { ...data.results, [mkey(f.id, uid)]: r };
@@ -659,15 +657,12 @@ async function announceFinish(l: League, early: boolean, results?: Record<string
 
 /** Morning job for daily leagues: tells each player about today's match and any last-day deadlines. */
 export async function sendDailyNotifications() {
-  const codes = Object.keys(await store.hgetall(DAILY));
+  const codes = await activeLeagueCodes();
   const today = londonDate();
   let leagues = 0;
   for (const code of codes) {
     const data = await loadLeague(code);
-    if (!data || data.league.status !== "active" || data.league.schedule !== "daily") {
-      await store.hdel(DAILY, code);
-      continue;
-    }
+    if (!data || data.league.status !== "active" || data.league.schedule !== "daily") continue;
     const { league: l, members, results } = data;
     await once(`league:${l.code}:daily:${today}`, async () => {
       leagues++;
@@ -695,4 +690,87 @@ export async function sendDailyNotifications() {
     });
   }
   return { leagues };
+}
+
+// ---------- "your opponent is waiting" reminders ----------
+
+export const REMIND_EVERY_MS = 6 * 60 * 60 * 1000;
+
+/** Every running league, found by scanning the database (so leagues started before this feature are included). */
+async function activeLeagueCodes() {
+  const keys = await store.scan("league:*");
+  const codes = keys.filter((k) => /^league:[A-Z0-9]{6}$/.test(k)).map((k) => k.slice(7));
+  const out: string[] = [];
+  for (const c of codes) {
+    const l = await getLeague(c);
+    if (l?.status === "active") out.push(c);
+  }
+  return out;
+}
+
+const finishedAt = (r: MatchResult, l: League) => r.doneAt ?? (r.startedAt ? r.startedAt + (r.splits.at(-1) ?? l.timeLimit * 1000) : 0);
+
+/**
+ * When one player has played a match and the other hasn't, remind the other player every 6 hours
+ * (6h, 12h, 18h ... after their opponent finished) until they play, the deadline passes or the league ends.
+ */
+export async function sendTurnReminders(l: League, members: Record<string, Member>, results: Record<string, MatchResult>) {
+  if (l.status !== "active") return 0;
+  const now = Date.now();
+  let due = 0;
+  for (const f of l.fixtures) {
+    if (!unlocked(l, f) || deadlinePassed(l, f)) continue;
+    for (const [played, waiting] of [
+      [f.home, f.away],
+      [f.away, f.home],
+    ] as const) {
+      const a = results[mkey(f.id, played)];
+      if (!a?.done || a.forfeit || results[mkey(f.id, waiting)]) continue; // nothing to remind, or they've started
+      const at = finishedAt(a, l);
+      if (!at) continue;
+      const k = Math.floor((now - at) / REMIND_EVERY_MS);
+      if (k < 1) continue; // the instant "your turn" notification covers the first 6 hours
+      due++;
+      const hours = Math.round((now - at) / 3600000);
+      const who = members[played]?.name ?? "Your opponent";
+      const dl = deadlineDate(l, f);
+      await once(`league:${l.code}:remind:${f.id}:${waiting}:${k}`, () =>
+        notify({ kind: "league", id: l.code }, [waiting], {
+          title: `⏰ ${first(who)} is waiting for you`,
+          body:
+            `${who} played your matchday ${f.md} match ${hours} hour${hours === 1 ? "" : "s"} ago and scored ${a.points}. Tap to play.` +
+            (dl === londonDate() ? " Today is the last day!" : ""),
+          url: `/league/${l.code}/match/${f.id}`,
+          tag: `match-${l.code}-${f.id}`,
+        })
+      );
+    }
+  }
+  return due;
+}
+
+/** Scheduled job: reminders across every running league. */
+export async function sendAllTurnReminders() {
+  let leagues = 0;
+  let due = 0;
+  for (const code of await activeLeagueCodes()) {
+    const data = await loadLeague(code);
+    if (!data || data.league.status !== "active") continue;
+    leagues++;
+    due += await sendTurnReminders(data.league, data.members, data.results);
+  }
+  return { leagues, due };
+}
+
+/** Cheap check when anyone opens the league, so reminders go out even between scheduled runs (at most every 10 minutes). */
+export function remindSoon(l: League, members: Record<string, Member>, results: Record<string, MatchResult>) {
+  if (l.status !== "active") return;
+  const run = async () => {
+    if (await store.setNX(`remindcheck:${l.code}`, "1", 600)) await sendTurnReminders(l, members, results);
+  };
+  try {
+    after(run);
+  } catch {
+    void run();
+  }
 }

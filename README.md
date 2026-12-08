@@ -41,4 +41,5 @@ Without Redis env vars, data is kept in memory. `WR_TEST_WORDS=crane,lymph,...` 
 - Keys are generated automatically on first use and stored in Redis under `push:vapid`. To use your own, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`.
 - Device subscriptions are stored in `push:room:<pin>` (they expire after 24 hours) and `push:league:<code>`.
 - Vercel Cron calls `/api/cron/daily` at 07:00 UTC to send each daily league's morning "matchday open" and last-day notices, once per day. Setting `CRON_SECRET` is optional and locks the endpoint.
+- Turn reminders: when one player has played a league match and the other hasn't, the other player is reminded every 6 hours until they play, the deadline passes or the league ends. `/api/cron/reminders` checks every 2 hours. The Hobby plan allows each cron job to run only once a day, so `vercel.json` lists 12 daily jobs. The check also runs (at most every 10 minutes) whenever someone opens the league. Running leagues are found by scanning `league:*` keys.
 - iPhone and iPad need the site added to the Home Screen first (iOS 16.4+).

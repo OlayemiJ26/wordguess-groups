@@ -10,6 +10,7 @@ import {
   londonDate,
   matchState,
   MIN_PLAYERS,
+  remindSoon,
   removePlayer,
   requireMember,
   signIn,
@@ -35,6 +36,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     if (!data) return NextResponse.json({ error: "No league found with that code" }, { status: 404 });
     const { league: l, members, players, results } = data;
     const me = await currentMember(l.code);
+    remindSoon(l, members, results);
     const base = {
       code: l.code,
       name: l.name,
